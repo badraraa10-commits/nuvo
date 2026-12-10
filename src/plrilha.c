@@ -16,6 +16,7 @@
 #include "desempenho.h"
 #include "velocidade.h"
 #include "ponteiro.h"
+#include "tex_cache.h"
 #define NV_ESCALA_TELA   // o arquivo inteiro mede pela tela virtual (escala.h)
 #include "escala.h"
 #include <math.h>
@@ -127,6 +128,36 @@ void plrilha_velocidade(int cent) { velCent = cent > 0 ? cent : VEL_NORMAL; }
 
 static char titulo[256];
 void plrilha_titulo(const char *t) { snprintf(titulo, sizeof titulo, "%s", t ? t : ""); }
+static char fundoArte[NV_ARTE_URL_MAX];
+void plrilha_fundo(const char *url) { snprintf(fundoArte, sizeof fundoArte, "%s", url ? url : ""); }
+
+static void desenharFundoArte(GfxRect r, float raio, float a) {
+  GLuint arte;
+  float aspectoAnterior, coverAnterior, deslizaAnterior, zoomAnterior;
+  if (!fundoArte[0] || a <= 0.001f || r.w <= 0.0f || r.h <= 0.0f) return;
+  arte = tex_obter_larg(fundoArte, (int)r.w);
+  if (arte) arte = gfx_desfocado(arte, fundoArte);
+  if (!arte) return;
+  aspectoAnterior = gfx_tex_aspect_atual;
+  coverAnterior = gfx_card_forcar_cover_atual;
+  deslizaAnterior = gfx_desliza_atual;
+  zoomAnterior = gfx_desliza_zoom_atual;
+  gfx_tex_aspect_atual = 16.0f / 9.0f;
+  gfx_card_forcar_cover_atual = 1.0f;
+  gfx_recorte(r.x, r.y, r.w, r.h);
+  gfx_desliza_atual = ajustes_animacoes_reduzidas()
+                    ? 0.0f : fmodf((float)SDL_GetTicks() * (6.28318530718f / 46666.668f),
+                                   6.28318530718f);
+  gfx_desliza_zoom_atual = ajustes_animacoes_reduzidas() ? 0.0f : 0.30f;
+  gfx_rect(r, arte, GFX_CARD, 0, 0, 0, raio, 1, 1, 1, a);
+  gfx_desliza_atual = deslizaAnterior;
+  gfx_desliza_zoom_atual = zoomAnterior;
+  gfx_cor(r, raio, 0, 0, 0, 0.60f * a);
+  gfx_sem_recorte();
+  gfx_card_forcar_cover_atual = coverAnterior;
+  gfx_tex_aspect_atual = aspectoAnterior;
+  gfx_vidro_borda(r, raio, a);
+}
 
 // Sem pedido com corpo NO QUADRO o ultimo nao vale mais (ver plrilha_desenhar):
 // quem esconde a ilha antes dos pedidos (estatisticas) impediria ate a troca
@@ -169,19 +200,29 @@ static float montar(const PlrIlhaPedido *p, Linha *L) {
   L->temIcone = p && p->icone;
   L->temTxt = p && p->texto;
   L->temFim = (!p || !p->semFim) && fim[0];
-  L->hora = txt_linha(TXT_ILHA_NOME, h, 243, 242, 239, 255);
+  L->hora = txt_linha(TXT_ILHA_NOME, h, 255, 255, 255,
+                      p && p->textoAlfa ? p->textoAlfa : 163);
+  if (L->temFim)
+    L->fim = txt_linha(TXT_G19M, fim, 255, 255, 255,
+                       p && p->textoAlfa ? p->textoAlfa : 163);
   if (L->temIcone) w += 24.0f + 12.0f;
   if (p && p->respira) w += 10.0f + 14.0f;
   if (L->temTxt) {
-    if (p->tituloLeve) L->txt = txt_linha_corta(PLR_TIT_ESTILO, p->texto, PLR_TIT_R, PLR_TIT_G, PLR_TIT_B, 255, PLR_TEXTO_MAX);
-    else L->txt = txt_linha_corta(TXT_ILHA_NOME, p->texto, 243, 242, 239, 255, PLR_TEXTO_MAX);
+    float maxTexto = PLR_TEXTO_MAX;
+    if (p->insetEsq > 0.0f && p->w > 0.0f) {
+      float sufixo = (float)L->hora.w + (L->temFim ? 25.0f + (float)L->fim.w : 0.0f);
+      maxTexto = p->w - p->insetEsq - 28.0f - 25.0f - sufixo;
+      if (maxTexto < 40.0f) maxTexto = 40.0f;
+    }
+    if (p->tituloLeve) L->txt = txt_linha_corta(PLR_TIT_ESTILO, p->texto, PLR_TIT_R, PLR_TIT_G, PLR_TIT_B, 255, maxTexto);
+    else L->txt = txt_linha_corta(TXT_ILHA_NOME, p->texto, 255, 255, 255,
+                                  p->textoAlfa ? p->textoAlfa : 255, maxTexto);
     w += (float)L->txt.w + 12.0f;
   }
   if (p && p->pontos > 0) w += 4.0f + p->pontos * 8.0f + (p->pontos - 1) * 7.0f + 12.0f;
   if (L->temTxt || (p && p->pontos > 0)) w += 1.0f + 12.0f;   // separador
   w += (float)L->hora.w;
   if (L->temFim) {
-    L->fim = txt_linha(TXT_G19M, fim, 243, 242, 239, 153);
     w += 12.0f + 1.0f + 12.0f + (float)L->fim.w;
   }
   if (velCent != VEL_NORMAL) {
@@ -205,12 +246,13 @@ static float montar(const PlrIlhaPedido *p, Linha *L) {
 // abre mao do seu espaco na razao tK (1 = fora da linha; o resto encolhe para
 // a direita, onde o relogio continua encostado).
 static void desenharLinha(const PlrIlhaPedido *p, const Linha *L, float x, float yc, float a, float tOff, float tK) {
-  float cr = 1, cg = 1, cb = 1;
+  float cr = 1, cg = 1, cb = 1, icA = a;
   if (a < 0.01f) return;
   if (L->temIcone) {
-    if (p->corIcone == 1) { cr = 0.941f; cg = 0.725f; cb = 0.290f; }
+    if (p->textoAlfa) icA *= p->textoAlfa / 255.0f;
+    else if (p->corIcone == 1) { cr = 0.941f; cg = 0.725f; cb = 0.290f; }
     else if (p->corIcone == 2) ajustes_acento(&cr, &cg, &cb);
-    gfx_icone((GfxRect){ x, yc - 12.0f, 24.0f, 24.0f }, p->icone, cr, cg, cb, a);
+    gfx_icone((GfxRect){ x, yc - 12.0f, 24.0f, 24.0f }, p->icone, cr, cg, cb, icA);
     x += 24.0f + 12.0f;
   }
   if (p && p->respira) {
@@ -389,9 +431,23 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
     if (p->ponteiroOk && !corpo && A > 0.99f && fabsf(W - alvoW) < 1.0f && fabsf(H - alvoH) < 1.0f)
       ponteiro_alvo(R.x, R.y, R.w, R.h, p->ponteiroOk, NULL, 0, 0);
     if (temUlt && ult.video) plrui_material_video(R, raioPx, A);
+    else if (p == &vazio && !corpo) plrui_material_s(R, raioPx, 0, A * 0.85f, 0);
     else plrui_material_s(R, raioPx, (temUlt ? ult.modal : 0), A, temUlt ? ult.semSombra : 0);
+    { int arteCorpo = corpo ? p->fundoArteCorpo
+                            : temUlt && ult.fundoArteCorpo && corpoA > 0.02f;
+      int relogioPuro = !temPed && !temUlt && p == &vazio;
+      int artePilula = !corpo && !relogioPuro &&
+                       !p->semFundoArte &&
+                       !(temUlt && ult.fundoArteCabecalho && corpoA > 0.02f);
+      if (arteCorpo || artePilula)
+        desenharFundoArte(R, raioPx / R.h, A);
+    }
     central_segurar_desenhar(R, raioPx / (R.h > 1.0f ? R.h : 1.0f), A, agora);
     gfx_recorte(R.x, R.y, R.w, R.h);
+    if (temUlt && corpoA > 0.01f && ult.corpo && ult.fundoArteCabecalho && h > CAB_H + 4.0f) {
+      GfxRect c = { R.x, R.y + CAB_H, R.w, h - CAB_H };
+      ult.corpo(c, A * corpoA, ult.u);
+    }
     { float cabH = h < CAB_H ? h : CAB_H;
       float yc = R.y + cabH * 0.5f;
       // A linha: centrada na pilula; com corpo, encostada a DIREITA do
@@ -415,14 +471,15 @@ static void plrilha_desenharCorpo_(Uint32 agora) {
       else if (titulo[0] && k > 0.0f && !(p->insetEsq > 0.0f)) {
         float max = alvoW - L.w - 28.0f - ie - 24.0f;
         if (max > 40.0f) {
-          TxtLinha t = txt_linha_corta(TXT_G19M, titulo, 243, 242, 239, 200, max);
+          TxtLinha t = txt_linha_corta(TXT_G19M, titulo, 243, 242, 239,
+                                       p->textoAlfa ? p->textoAlfa : 163, max);
           txt_desenhar_alpha(t, R.x + ie, yc - (float)t.h * 0.5f + 1.0f, A * k);
         }
       }
       // Fio de 1 px sob o cabecalho, so com o corpo de pe.
       if (h > CAB_H + 4.0f && dsP == DS_DESLIGADO)
         gfx_cor((GfxRect){ R.x, R.y + CAB_H, R.w, 1.0f }, 0.0f, 1, 1, 1, 0.07f * A * cresce); }
-    if (temUlt && corpoA > 0.01f && ult.corpo && h > CAB_H + 4.0f) {
+    if (temUlt && corpoA > 0.01f && ult.corpo && !ult.fundoArteCabecalho && h > CAB_H + 4.0f) {
       GfxRect c = { R.x, R.y + CAB_H, R.w, h - CAB_H };
       ult.corpo(c, A * corpoA, ult.u);
     }

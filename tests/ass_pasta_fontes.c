@@ -43,8 +43,8 @@ int main(void) {
   static const unsigned char arib[] = { 0x41, 0x52, 0x49, 0x42, 0x00, 0x05, 0x10, 0xff };
   snprintf(dir, sizeof dir, "%snuvio-ass-pasta-%d", nvt("/"), (int)getpid());
   assert(mkdir(dir, 0700) == 0);
-  snprintf(c, sizeof c, "%s/InterDisplay-Regular.ttf", dir);
-  copiar("deploy/app/fonts/InterDisplay-Regular.ttf", c);
+  snprintf(c, sizeof c, "%s/SFProDisplay-Regular.ttf", dir);
+  copiar("deploy/app/fonts/SFProDisplay-Regular.ttf", c);
   snprintf(c, sizeof c, "%s/arib_mrg_v5-10.bin", dir);  escrever(c, arib, sizeof arib);
   snprintf(c, sizeof c, "%s/fonts.conf.txt", dir);      escrever(c, "<fontconfig/>", 13);
   snprintf(c, sizeof c, "%s/.oculta.ttf", dir);          escrever(c, "\0\1\0\0xxxx", 8);
@@ -55,7 +55,7 @@ int main(void) {
 
   n = assrender_ler_pasta_fontes(dir, cb, NULL, &ign);
   printf("  %d fonte(s), %d ignorado(s), ultima=%s\n", n, ign, ultimo);
-  assert(n == 1 && vistas == 1 && !strcmp(ultimo, "InterDisplay-Regular.ttf"));
+  assert(n == 1 && vistas == 1 && !strcmp(ultimo, "SFProDisplay-Regular.ttf"));
   assert(ign == 2);   // a .bin e o .txt; a oculta e a subpasta nem sao olhadas
   assert(assrender_ler_pasta_fontes("/nao/existe", cb, NULL, &ign) == 0 && ign == 0);
 

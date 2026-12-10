@@ -32,7 +32,7 @@ int main(void) {
   gfx_tamanho_alvo(1920,1080); assert(txt_iniciar("deploy/app",1));
   // Arabic UI must prefer bundled Sans even when system Naskh is available.
   const char *selected = txt_fonte_da_linha(TXT_FAMILIA_INTER, TXT_DET_META, "الإعدادات");
-  CHECK(selected && strstr(selected, "NotoSansArabic-Regular-Subset.ttf"));
+  CHECK(selected && strstr(selected, "NuvioArabicSansFallback-Regular-Subset.ttf"));
   TTF_Font *regular = fonteDe(TXT_FAMILIA_INTER, TXT_DET_META, "الإعدادات");
   arabeCorpo = (int)(corpoAtual(TXT_DET_META) * ESC_T + 0.5f);
   TTF_Font *bold = arabeBoldFace(regular);

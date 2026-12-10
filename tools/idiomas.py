@@ -29,14 +29,14 @@ O QUE CONFERE (sai com codigo 1 no primeiro defeito de qualquer idioma):
  10. as linguas latinas NAO podem ter cirilico, e TODA lingua so pode usar
      caracteres que o app consegue desenhar. Cobertura medida no cmap dos TTF
      embarcados (deploy/app/fonts, lido aqui mesmo, sem dependencia externa):
-       - a InterDisplay (Regular, Medium e Bold) e a fonte de ULTIMO RECURSO de
+       - a SF Pro Display (Regular, Semibold e Bold) e a fonte de ULTIMO RECURSO de
          text.c em qualquer plataforma: latim estendido, vietnamita, grego e
          cirilico TEM de estar nela;
-       - ja e zh: o que a Inter nao tem tem de estar na fonte CJK embarcada
-         (DroidSansFallback-Subset.ttf), a unica que existe no WASM da Samsung.
+       - ja e zh: o que a SF Pro nao tem tem de estar na fonte CJK embarcada
+         (NuvioCjkGlyphFallback-Subset.ttf), a unica que existe no WASM da Samsung.
      Um caractere sem nenhuma das duas reprova. `--cobertura` imprime, alem
      disso, o que cada familia de interface (Montserrat, Roboto, Atkinson) nao
-     tem: ali text.c troca a linha para a Inter, e o relatorio diz quantas.
+     tem: ali text.c troca a linha para SF Pro, e o relatorio diz quantas.
 
 Uso:
     python3 tools/idiomas.py                 # confere tudo
@@ -66,9 +66,9 @@ ESCRITA = {
     "ar": "[\u0600-\u06ff]",
 }
 FONTES = RAIZ / "deploy" / "app" / "fonts"
-FONTE_CJK = "DroidSansFallback-Subset.ttf"
+FONTE_CJK = "NuvioCjkGlyphFallback-Subset.ttf"
 # A fonte arabe embarcada (tools/fonte-arabe.py): a unica no WASM da Samsung.
-FONTE_ARABE = "NotoSansArabic-Regular-Subset.ttf"
+FONTE_ARABE = "NuvioArabicSansFallback-Regular-Subset.ttf"
 
 LIT = r'"((?:[^"\\]|\\.)*)"'
 LINHA_MESTRA = re.compile(r'^\s*\{\s*' + LIT + r'\s*,\s*' + LIT + r'\s*\},?\s*$')
@@ -227,13 +227,14 @@ def conferir():
             # 6. quebras de linha
             if bk.count(b"\n") != bv.count(b"\n"):
                 erro("%s:%d: numero de \\n difere: %r -> %r" % (arq, m, pt, val))
-    # 10. cobertura de fonte: a Inter (3 pesos) e o ultimo recurso; ja/zh cai na CJK.
+    # 10. cobertura de fonte: SF Pro (4 pesos) e o ultimo recurso; ja/zh cai na CJK.
     fontes = {f.name: cmap_ttf(f) for f in sorted(FONTES.glob("*.ttf"))}
-    inter = [fontes[n] for n in sorted(fontes) if n.startswith("InterDisplay-")]
+    sf_pro = [fontes.get("SFProDisplay-%s.ttf" % peso)
+              for peso in ("Light", "Regular", "Semibold", "Bold")]
     cjk = fontes.get(FONTE_CJK)
     arabe = fontes.get(FONTE_ARABE)
     if arabe is None: erro("fonts: falta %s (fonte arabe embarcada)" % FONTE_ARABE)
-    if len(inter) != 3: erro("fonts: esperava os 3 pesos da InterDisplay, achei %d" % len(inter))
+    if any(f is None for f in sf_pro): erro("fonts: falta algum dos 4 pesos da SF Pro Display")
     if cjk is None: erro("fonts: falta %s (fonte CJK embarcada, unica no WASM da Samsung)" % FONTE_CJK)
     for cod in IDIOMAS:
         usados = {}
@@ -247,10 +248,10 @@ def conferir():
         for ch, n in sorted(usados.items()):
             if "\u0400" <= ch <= "\u04ff" and cod not in CIRILICOS:
                 erro("idioma_%s.h:%d: cirilico (%r) numa tabela que nao e cirilica" % (cod, n, ch))
-            if all(ord(ch) in c for c in inter): continue
+            if all(ord(ch) in c for c in sf_pro if c is not None): continue
             if cod in CJK and cjk is not None and ord(ch) in cjk: continue
             if cod == "ar" and arabe is not None and ord(ch) in arabe: continue
-            erro("idioma_%s.h:%d: U+%04X (%s) nao existe na Inter%s" %
+            erro("idioma_%s.h:%d: U+%04X (%s) nao existe na SF Pro%s" %
                  (cod, n, ord(ch), ch, " nem em " + FONTE_CJK if cod in CJK else ""))
     return mestra, erros
 

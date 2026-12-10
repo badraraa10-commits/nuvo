@@ -122,6 +122,8 @@ int  home_retorno_vale(int indice, double posSeg, double durSeg);
 const char *home_retomar_imdb(void);
 // Dispensar o cartao "Retomar agora" (menu do cartao) e esquece-lo na troca de conta/perfil.
 void home_retomar_dispensar(void);
+int  home_nao_interessar(const char *imdb);
+int  home_nao_recomendar_canal(const char *channelId);
 void home_retomar_esquecer(void);
 int  home_quer_sair(void);
 int  home_pediu_abrir(void);   // OK pressionado: consome o pedido

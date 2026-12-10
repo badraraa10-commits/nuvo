@@ -47,8 +47,8 @@ EOF
   -f lavfi -i "testsrc2=size=640x360:rate=24:duration=120" \
   -f lavfi -i "sine=frequency=440:duration=120" \
   -i "$DIR/ref.ass" -map 0:v -map 1:a -map 2:s \
-  -attach deploy/app/fonts/InterDisplay-Regular.ttf \
-  -metadata:s:t:0 mimetype=font/ttf -metadata:s:t:0 filename=InterDisplay-Regular.ttf \
+  -attach deploy/app/fonts/SFProDisplay-Semibold.ttf \
+  -metadata:s:t:0 mimetype=font/ttf -metadata:s:t:0 filename=SFProDisplay-Semibold.ttf \
   -c:v libx264 -preset ultrafast -b:v 1500k -c:a aac -c:s ass "$DIR/t.mkv"
 # O no-go de codec: a mesma legenda como S_TEXT/UTF8 (SRT).
 "$FFMPEG" -v error -y \

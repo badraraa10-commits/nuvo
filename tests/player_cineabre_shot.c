@@ -56,6 +56,7 @@ static void quadros(int n) {
     glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, LW, LH);
     glClearColor(.62f, .66f, .74f, 1); glClear(GL_COLOR_BUFFER_BIT);
     player_desenhar(relogio);
+    player_desenhar_loader_abertura();
     SDL_Delay(16);
   }
 }
@@ -81,6 +82,7 @@ int main(int argc, char **argv) {
   glViewport(0, 0, LW, LH); gfx_tamanho_alvo(LW, LH); assert(gfx_iniciar());
   assert(txt_iniciar("deploy/app", 1)); tex_iniciar(64);
   gfx_icones_dir("deploy/app/art");
+  player_recursos_dir("deploy/app/art");
   { char caminho[700]; FILE *f;
     snprintf(caminho, sizeof caminho, "%s/ajustes.txt", getenv("NUVIO_DADOS"));
     f = fopen(caminho, "w"); assert(f);

@@ -1000,10 +1000,8 @@ static const char *V_IDIOMA[]    = { "Automático", "Português", "English", "Ro
                                      // IDIOMA_AR: text.c junta as letras (bidi.c) na fonte arabe.
                                      "العربية" };
 static const char *V_ANIM[]      = { "Completas", "Reduzidas", "Automático" };
-static const char *V_FONTE_UI[]  = { "Inter", "LG Display", "Droid Sans",
-                                     "Montserrat", "Roboto",
-                                     "Atkinson Hyperlegible Next",
-                                     "JetBrains Sans" };
+static const char *V_FONTE_UI[]  = { "SF Pro Display" };
+static const char *V_FONTE_LEGENDA[] = { "SF Pro Display" };
 // A ORDEM IMPORTA: o indice 0 e o padrao (ver a lista de padroes, que e
 // posicional), e o padrao tem de ser 1080p. Numa TV que NAO concede a
 // superficie 4K a escolha nao faz nada, e numa que concede ela quadruplica o
@@ -1022,13 +1020,17 @@ static const char *V_LEG_FUNDO[] = { "Nenhum", "Escuro 25%", "Escuro 50%", "Escu
 static const char *V_LEG_BORDA[] = { "Nenhuma", "Contorno", "Sombra" };
 static const char *V_LEG_OPAC[] = { "100%", "75%", "50%", "25%" };
 static const char *V_LEG_POS[] = { "1", "2", "3", "4", "5", "6", "7", "8" };
-static const char *V_LEG2_FONTE[] = { "Igual à principal", "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto", "Atkinson Hyperlegible Next", "JetBrains Sans" };
+static const char *V_LEG2_FONTE[] = { "Igual à principal" };
 static const char *V_LEG2_OPAC[] = { "Igual à principal", "100%", "75%", "50%", "25%" };
 static const char *V_LEG2_COR_BORDA[] = { "Igual à principal", "Preto", "Branco", "Amarelo", "Verde", "Azul", "Vermelho" };
 static const char *V_LEG2_NEGRITO[] = { "Igual à principal", "Ligado", "Desligado" };
 static const char *V_LEG2_POSICAO[] = { "Automático", "1", "2", "3", "4", "5", "6", "7", "8" };
-_Static_assert(sizeof V_FONTE_UI / sizeof *V_FONTE_UI == TXT_FAMILIA_N,
-               "Subtitle and interface font views share stable family IDs");
+_Static_assert(sizeof V_FONTE_LEGENDA / sizeof *V_FONTE_LEGENDA == 1,
+               "Subtitles use SF Pro Display only");
+_Static_assert(sizeof V_LEG2_FONTE / sizeof *V_LEG2_FONTE == 1,
+               "Secondary subtitles use the primary SF Pro Display face");
+_Static_assert(sizeof V_FONTE_UI / sizeof *V_FONTE_UI == 1,
+               "The interface uses SF Pro Display only");
 
 // `collapseSidebar`: recolhida = a rail some e o conteudo comeca em 104.
 static const char *V_RAIL[]      = { "Recolhida", "Fixa" };
@@ -1556,7 +1558,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Perfil e Stats na barra lateral", V_LIGA, 2),   // local: menuPerfilLocal
   ESC("Trailer do cartaz em foco",       V_FOCO_TRAILER, 3),   // trailerCartazModo (conta: focusedPosterBackdropTrailerEnabled)
   ESC("Itens por fileira",               V_ITENS_FIL, 3), // local: itensFileiraLocal
-  ESC("Fonte da interface", V_FONTE_UI, 7),
+  ESC("Fonte da interface", V_FONTE_UI, 1),
   ESC("Efeitos visuais", V_GPU_EF, 4),   // local: gpuEfeitosLocal; append values for compatibility
   ESC("Interface de vidro",              V_LIGA_AUTO, 3),   // local: vidroLocal
   // EXPERIMENTAL (p2p.h). Tocar torrent sem debrid, por um servidor de
@@ -1776,7 +1778,7 @@ static const Opcao OPCOES[AJ_N] = {
   NUM("Tamanho máximo da fonte", 0, 1000, 1, " GB"),
   ACAO("Grupos de lançamento excluídos"),
   NUM("Tamanho", TXT_LEG_PCT_MIN, TXT_LEG_PCT_MAX, 10, "%"),
-  ESC("Fonte da legenda", V_FONTE_UI, TXT_FAMILIA_N),
+  ESC("Fonte da legenda", V_FONTE_LEGENDA, 1),
   ESC("Cor", V_LEG_COR, VIDEO_LEG_NCORES),
   ESC("Opacidade", V_LEG_OPAC, 4),
   ESC("Fundo", V_LEG_FUNDO, 5),
@@ -1786,7 +1788,7 @@ static const Opcao OPCOES[AJ_N] = {
   ESC("Negrito", V_LIGA, 2),
   ESC("Cor da borda", V_LEG_COR_BORDA, VIDEO_LEG_NCORES),
   ACAO("Restaurar padrão"),
-  ESC("Fonte da legenda", V_LEG2_FONTE, TXT_FAMILIA_N + 1),
+  ESC("Fonte da legenda", V_LEG2_FONTE, 1),
   ESC("Opacidade", V_LEG2_OPAC, 5),
   ESC("Posição", V_LEG2_POSICAO, 9),
   NUM("Atraso", -LEG_ATRASO_MANUAL_MAX, LEG_ATRASO_MANUAL_MAX, 100, " ms"),
@@ -2516,15 +2518,17 @@ static int ajLegendaSecundaria(int op) {
 static int ajFonte(int op) { return op == AJ_LEG1_FONTE || op == AJ_LEG2_FONTE || op == AJ_FONTE_UI; }
 static int ajFonteSlot(int op) { return op == AJ_FONTE_UI ? LEGFONTE_INTERFACE : op == AJ_LEG2_FONTE; }
 static void ajFonteInterfaceAplicar(void) {
-  txt_definir_fonte_interface(legfontes_selecionada(LEGFONTE_INTERFACE) >= 0
-    ? TXT_FAMILIA_IMPORTADA_UI : (TxtFamilia)valor[AJ_FONTE_UI]);
+  valor[AJ_FONTE_UI] = TXT_FAMILIA_INTER;
+  txt_definir_fonte_interface(TXT_FAMILIA_INTER);
 }
 static int ajFonteBase(int op) { return TXT_FAMILIA_N + (op == AJ_LEG2_FONTE); }
 static int ajFonteAtual(int op) {
-  int i = legfontes_selecionada(ajFonteSlot(op));
-  return i >= 0 ? ajFonteBase(op) + i : op == AJ_LEG1_FONTE ? player_leg_estilo()->familia : valor[op];
+  (void)op;
+  return TXT_FAMILIA_INTER;
 }
 static const char *ajFonteNome(int op, int v) {
+  if (op == AJ_FONTE_UI || op == AJ_LEG1_FONTE || op == AJ_LEG2_FONTE)
+    return i18n("SF Pro Display");
   int base = ajFonteBase(op), n = legfontes_n();
   if (v >= 0 && v < base) return i18n(OPCOES[op].valores[v]);
   if (v >= base && v < base + n) return legfontes_nome(v - base);
@@ -7947,7 +7951,7 @@ static const char *ajudaOpcaoBase(int op) {
     // --- Interface e conta
     case AJ_IDIOMA: return "Idioma de toda a interface. Automático segue a sua conta e, sem ela, o idioma da TV. Não muda o idioma das legendas nem do áudio.";
     case AJ_GPU_EFEITOS: return "Efeitos funcionam em qualquer resolução. Automático adapta; Completos mantém tudo; Leves reduz brilho e desfoque; Mínimos reduz mais.";
-    case AJ_FONTE_UI: return "Altera a tipografia dos menus. A fonte das legendas é escolhida separadamente no player.";
+    case AJ_FONTE_UI: return "Menus e legendas usam SF Pro Display Regular, sem negrito ou itálico.";
     case AJ_HERO_TAMANHO: return "Aumenta a logo e as informações do destaque da Home: tipo, gênero, ano, duração, nota do IMDb e sinopse. Vale só nesta TV.";
     case AJ_HERO_SINOPSE_TAM: return "Aumenta apenas as sinopses. Na página do título, abra Mais opções › Ler sinopse para ler o texto completo.";
     case AJ_TAMANHO_UI: return "Aumenta os controles do player, os painéis e os avisos. Os Ajustes têm um tamanho próprio.";
@@ -9553,6 +9557,7 @@ static int ajFonteConfirmar(void *u) { (void)u; return gravar(); }
 static int ajFonteAplicar(int op, int novo) {
   int slot = ajFonteSlot(op), base = ajFonteBase(op), n = legfontes_n();
   int anterior = legfontes_selecionada(slot);
+  if (op != AJ_FONTE_UI && novo >= base) return 0;
   if (novo >= base && novo < base + n) {
     int ok = legfontes_escolher(slot, novo - base);
     if (ok && !slot) player_leg_estilo_tocou(PLR_LEG_FONTE);
@@ -10238,13 +10243,7 @@ static void aplicarIdioma(int op) {
 // unicas dinamicas: a lista vem de linguas.c e nao da tabela OPCOES, que e
 // const e foi escrita antes de linguas.c existir.
 static int nValores(int op) {
-  if (ajFonte(op)) {
-    int n = ajFonteBase(op) + legfontes_n();
-#ifdef NV_ANDROID
-    n++;
-#endif
-    return n + (legfontes_selecionada(ajFonteSlot(op)) >= 0);
-  }
+  if (ajFonte(op)) return 1;
   if(op==AJ_GUIA_CATEGORIAS)return uxNCategorias>0?uxNCategorias:1;
   if(ajIptvGerenciador(op)) { int n=ajIptvQuantos(ajIptvTipo(op));return (n?n:1)+1; }
   if(op==AJ_IPTV_CONTA){int n=iptv_contas(NULL,0);return n>0?n:1;}

@@ -112,9 +112,17 @@ static int historicoDefinirPedido(const char *id, const char *tipo, int visto,
 // Estado da ultima escrita iniciada pelo menu. O corpo de um POST nao e prova
 // de sucesso: o Trakt tambem devolve corpo em 4xx. O consumidor usa este
 // estado para so espelhar a intencao local depois de um HTTP 2xx.
-enum { TK_OP_NENHUMA, TK_OP_PENDENTE, TK_OP_CONFIRMADA, TK_OP_FALHA };
-enum { TK_OP_LISTA = 1, TK_OP_HISTORICO = 2 };
+#define TK_OP_NENHUMA TRAKT_ESTADO_NENHUMA
+#define TK_OP_PENDENTE TRAKT_ESTADO_PENDENTE
+#define TK_OP_CONFIRMADA TRAKT_ESTADO_CONFIRMADA
+#define TK_OP_FALHA TRAKT_ESTADO_FALHA
+#define TK_OP_LISTA TRAKT_OPERACAO_LISTA
+#define TK_OP_HISTORICO TRAKT_OPERACAO_HISTORICO
 static volatile int listaEstado, historicoEstado;
+static volatile int playlistEstado;
+static pthread_mutex_t travaPlaylist = PTHREAD_MUTEX_INITIALIZER;
+static int playlistFioVivo;
+static uint64_t playlistSessao;
 
 // Mantem o contrato antigo (so IMDb) sem perder o tipo quando o item ja esta
 // no catalogo. O sufixo de episodio continua sendo um fallback para chamadas
@@ -182,6 +190,7 @@ static int cabecalhosPedido(HistoricoPedido p, const char **cab,
 int trakt_operacao_estado(int tipo) {
   if (tipo == TK_OP_LISTA) return estadoLer(&listaEstado);
   if (tipo == TK_OP_HISTORICO) return estadoLer(&historicoEstado);
+  if (tipo == TRAKT_OPERACAO_PLAYLIST) return estadoLer(&playlistEstado);
   return TK_OP_NENHUMA;
 }
 
@@ -2579,6 +2588,11 @@ static void escritasAbrirSessao(void) {
 static void escritasEsquecerOperacoes(void) {
   pthread_mutex_lock(&travaLista); fioListaVivo = 0; pthread_mutex_unlock(&travaLista);
   pthread_mutex_lock(&travaHistorico); fioHistVivo = 0; pthread_mutex_unlock(&travaHistorico);
+  pthread_mutex_lock(&travaPlaylist);
+  playlistFioVivo = 0;
+  playlistSessao = 0;
+  estadoEscrever(&playlistEstado, TK_OP_NENHUMA);
+  pthread_mutex_unlock(&travaPlaylist);
   estadoEscrever(&listaEstado, TK_OP_NENHUMA);
   estadoEscrever(&historicoEstado, TK_OP_NENHUMA);
 }
@@ -2642,6 +2656,88 @@ int trakt_assistido_tipo(const char *imdb, const char *tipo, int marcar) {
 }
 int trakt_watchlist_tipo(const char *imdb, const char *tipo, int adicionar) {
   return iniciarComando(imdb, tipo, adicionar, 0);
+}
+
+typedef struct {
+  long listaId;
+  char id[24], tipo[8];
+  HistoricoPedido pedido;
+} TraktPlaylistItem;
+
+static void *fioPlaylistItem(void *u) {
+  TraktPlaylistItem *a = u;
+  const char *cab[4];
+  char aut[200], chave[140], url[160], corpo[160];
+  int status = 0, resultado = TK_OP_FALHA;
+  char *resp = NULL;
+  if (cabecalhosCongelados(a->pedido, cab, aut, sizeof aut, chave, sizeof chave)) {
+    snprintf(url, sizeof url, "https://api.trakt.tv/users/me/lists/%ld/items", a->listaId);
+    snprintf(corpo, sizeof corpo, "{\"%s\":[{\"ids\":{\"imdb\":\"%s\"}}]}",
+             !strcmp(a->tipo, "series") ? "shows" : "movies", a->id);
+    resp = rede_postar_st(url, 20, cab, corpo, &status);
+    if (status >= 200 && status < 300) resultado = TK_OP_CONFIRMADA;
+  }
+  if (pedidoCredTravar(a->pedido)) {
+    pthread_mutex_lock(&travaPlaylist);
+    if (playlistSessao == a->pedido.sessao) {
+      estadoEscrever(&playlistEstado, resultado);
+      playlistFioVivo = 0;
+    }
+    pthread_mutex_unlock(&travaPlaylist);
+    pedidoDestravar();
+  }
+  printf("[trakt] lista %ld add %s (%s) -> HTTP %d\n",
+         a->listaId, a->id, a->tipo, status);
+  fflush(stdout);
+  free(resp);
+  memset(a, 0, sizeof *a);
+  free(a);
+  return NULL;
+}
+
+int trakt_lista_adicionar(long listaId, const char *imdb, const char *tipo) {
+  pthread_t fio;
+  TraktPlaylistItem *a;
+  HistoricoPedido pedido;
+  char id[24];
+  size_t n;
+  if (!imdb || listaId <= 0 ||
+      (!tipo || (strcmp(tipo, "movie") && strcmp(tipo, "series")))) return 0;
+  n = strcspn(imdb, ":");
+  if (n < 3 || n >= sizeof id || imdb[0] != 't' || imdb[1] != 't' ||
+      strspn(imdb + 2, "0123456789") != n - 2) return 0;
+  memcpy(id, imdb, n);
+  id[n] = 0;
+  pedido = historicoPedido();
+  if (!pedido.aut[0] || !pedidoTravar(pedido)) return 0;
+  a = calloc(1, sizeof *a);
+  if (!a) { pedidoDestravar(); return 0; }
+  a->listaId = listaId;
+  snprintf(a->id, sizeof a->id, "%s", id);
+  snprintf(a->tipo, sizeof a->tipo, "%s", tipo);
+  a->pedido = pedido;
+  pthread_mutex_lock(&travaPlaylist);
+  if (playlistFioVivo) {
+    pthread_mutex_unlock(&travaPlaylist);
+    pedidoDestravar();
+    free(a);
+    return 0;
+  }
+  playlistFioVivo = 1;
+  playlistSessao = pedido.sessao;
+  estadoEscrever(&playlistEstado, TK_OP_PENDENTE);
+  if (pthread_create(&fio, NULL, fioPlaylistItem, a) != 0) {
+    playlistFioVivo = 0;
+    estadoEscrever(&playlistEstado, TK_OP_FALHA);
+    pthread_mutex_unlock(&travaPlaylist);
+    pedidoDestravar();
+    free(a);
+    return 0;
+  }
+  pthread_detach(fio);
+  pthread_mutex_unlock(&travaPlaylist);
+  pedidoDestravar();
+  return 1;
 }
 
 void trakt_assistido(const char *imdb, int marcar) {

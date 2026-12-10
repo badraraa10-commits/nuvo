@@ -513,7 +513,7 @@ int main(int argc, char **argv) {
     }
     /* A amostra mostra também as alternativas mais pedidas, sem gravá-las. */
     { static const struct { int familia; const char *sufixo; } fontes[] = {
-        { TXT_FAMILIA_INTER, "Inter" }, { TXT_FAMILIA_MONTSERRAT, "Montserrat" },
+        { TXT_FAMILIA_INTER, "SF-Pro-Display" }, { TXT_FAMILIA_MONTSERRAT, "Montserrat" },
         { TXT_FAMILIA_ROBOTO, "Roboto" }, { TXT_FAMILIA_ATKINSON, "Atkinson" }
       };
       for (i = 0; i < (int)(sizeof fontes / sizeof *fontes); i++) {

@@ -37,6 +37,7 @@ const char *sessao_token(void);   // sessao.c de antes de #203
 // ------------------------------------------------------------ disco dublado
 static const char *pasta(void) { const char *d = getenv("NV_T_DIR"); return d && *d ? d : nvt_dir(); }
 static pthread_mutex_t discoTrava = PTHREAD_MUTEX_INITIALIZER;
+static int falharSessao;
 char *dados_ler(const char *nome) {
   char c[600]; FILE *f; long n; char *b;
   snprintf(c, sizeof c, "%s/%s", pasta(), nome);
@@ -48,6 +49,10 @@ char *dados_ler(const char *nome) {
 int dados_gravar(const char *nome, const char *conteudo) {
   char c[600]; FILE *f;
   pthread_mutex_lock(&discoTrava);
+  if (!strcmp(nome, "sessao.txt") && __atomic_exchange_n(&falharSessao, 0, __ATOMIC_SEQ_CST)) {
+    pthread_mutex_unlock(&discoTrava);
+    return 0;
+  }
   snprintf(c, sizeof c, "%s/%s", pasta(), nome);
   f = fopen(c, "wb"); if (f) { fputs(conteudo ? conteudo : "", f); fclose(f); }
   pthread_mutex_unlock(&discoTrava);
@@ -71,6 +76,7 @@ static pthread_mutex_t srv = PTHREAD_MUTEX_INITIALIZER;
 static int geracao = 1;          // token valido = t<geracao>; refresh valido = r<geracao>
 static int renovacoes, recusas400;
 static int stRenovar = 200;
+static int respostaInvalida;
 static int forcar401;            // so via __atomic   // leitores: o servidor "revoga" o token atual
 
 int nuvem_pronta(void) { return 1; }
@@ -88,6 +94,13 @@ char *nuvem_post(const char *caminho, const char *corpo, const char *bearer, int
     char r[40]; int ok, g;
     pthread_mutex_lock(&srv);
     renovacoes++;
+    if (respostaInvalida && stRenovar == 200) {
+      g = geracao;
+      pthread_mutex_unlock(&srv);
+      usleep(30000);
+      snprintf(buf, sizeof buf, "{\"access_token\":\"not-a-jwt\",\"refresh_token\":\"r%d\"}", g);
+      return resp(200, buf, status);
+    }
     snprintf(r, sizeof r, "\"r%d\"", geracao);
     ok = stRenovar == 200 && strstr(corpo, r) != NULL;
     if (ok) { geracao++; __atomic_store_n(&forcar401, 0, __ATOMIC_SEQ_CST); }
@@ -263,6 +276,33 @@ int main(int argc, char **argv) {
     ok = sessao_token_copiar(t, sizeof t);
     confere("vencido sem refresh: devolve 0 e dst vazio", !ok && !t[0]);
     confere("sem refresh: nenhum pedido de renovacao", renovacoes == 0);
+  } else if (!strcmp(caso, "persistencia")) {
+    char t[3000] = "sentinela", *salva;
+    int ok;
+    gravar(PL_VENCIDO);
+    sessao_iniciar();
+    __atomic_store_n(&falharSessao, 1, __ATOMIC_SEQ_CST);
+    ok = sessao_token_copiar(t, sizeof t);
+    salva = dados_ler("sessao.txt");
+    confere("refresh obtido mas nao salvo: nao retorna token", !ok && !t[0]);
+    confere("refresh nao persistido: sessao nao e atualizada em memoria", sessao_logada());
+    confere("refresh nao persistido: arquivo anterior permanece intacto",
+            salva && strstr(salva, "t0001.") && strstr(salva, "\nr1\n"));
+    free(salva);
+  } else if (!strcmp(caso, "resposta-invalida")) {
+    char t[3000] = "sentinela", *salva;
+    int ok;
+    gravar(PL_VENCIDO);
+    sessao_iniciar();
+    respostaInvalida = 1;
+    ok = sessao_token_copiar(t, sizeof t);
+    salva = dados_ler("sessao.txt");
+    confere("refresh 200 invalido: nao retorna token", !ok && !t[0]);
+    confere("refresh 200 invalido: sessao anterior continua logada", sessao_logada());
+    confere("refresh 200 invalido: arquivo anterior permanece intacto",
+            salva && strstr(salva, "t0001.") && strstr(salva, "\nr1\n"));
+    confere("refresh 200 invalido: um pedido ao servidor", renovacoes == 1);
+    free(salva);
   } else if (!strcmp(caso, "recusado")) {
     // O Worker recusa com 401 o token que mandamos: UMA renovacao. Um 401 que
     // chega com o token ja trocado (outro fio renovou) nao renova de novo.

@@ -1161,9 +1161,8 @@ static void visualLinha(TxtFamilia fam, TxtEstilo est, char *linha) {
 static int quebrar(const LegendaCue *c, const VideoLegendaEstilo *e, TxtEstilo est, int r, int g, int b, int borda, unsigned corBorda,
                    float maxW, Leg2Linha *out, int max) {
   char texto[768], *linha, *salva;
-  TxtFamilia fam = legfontes_caminho(1) ? TXT_FAMILIA_IMPORTADA2 :
-    ajustes_leg2_fonte_principal() && legfontes_caminho(0) ? TXT_FAMILIA_IMPORTADA1 : (TxtFamilia)e->familia;
-  int enf = (c->negrito || e->negrito ? TXT_ENF_NEGRITO : 0) | (c->italico ? TXT_ENF_ITALICO : 0);
+  TxtFamilia fam = TXT_FAMILIA_INTER;
+  int enf = c->negrito || e->negrito ? TXT_ENF_NEGRITO : 0;
   int n = 0;
   snprintf(texto, sizeof texto, "%s", c->texto);
   for (linha = strtok_r(texto, "\n", &salva); linha && n < max; linha = strtok_r(NULL, "\n", &salva)) {
@@ -1263,7 +1262,8 @@ void legendasui_desenhar_secundaria(const LegendasGeo *g) {
     TxtLinha l = ln[i].cor;
     float x = (x0 + x1) * 0.5f - (float)l.w * 0.5f;
     if (fundo) gfx_cor((GfxRect){ x - 18, y - 6, (float)l.w + 36, (float)l.h + 12 }, .16f, 0, 0, 0, fundo * .16f * alpha);
-    txt_desenhar_borda(ln[i].borda, x, y, borda, alpha);
+    if (borda == 2) txt_desenhar_sombra_escala(ln[i].borda, x, y, alpha, 1.3f);
+    else txt_desenhar_borda_escala(ln[i].borda, x, y, borda, alpha, 1.3f);
     txt_desenhar_alpha(l, x, y, alpha);
     y += (float)l.h + 5.0f;
   }

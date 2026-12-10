@@ -34,7 +34,7 @@ static const char *const VID_NOMES[VID_NU] = {
   "uLuzDir", "uEspec", "uDens", "uAmostra", "uRuido", "uRuidoEsc" };
 typedef struct {
   GLuint prog;
-  GLint rect, tela, tex, foco, reflexo, par, raio, cor, asp, texAsp, forcarCover, veuTela, heroiVeu, borda, varre, veu, desl, fundo,
+  GLint rect, tela, tex, foco, reflexo, par, raio, cor, asp, texAsp, forcarCover, veuTela, heroiVeu, borda, varre, veu, desl, deslZoom, fundo,
         grad0, grad1, grad2, tempo, reg0, reg1, reg2, reg3, vaza, acento;
   GLint amb, ambOn;         // uAmb/uAmbOn: so os tres modos de arte com rampa
   GLint texB, texAspB, alfaB;   // camadas do destaque (gfx_hero_camadas)
@@ -99,6 +99,7 @@ int gfx_veu_na_arte = 0;
 // rampas/veu ficam paradas; o que sai do retangulo nao pinta. 0 = no lugar.
 // Mesmo regime do rebordo: global, e quem mexe devolve a 0.
 float gfx_desliza_atual = 0.0f;
+float gfx_desliza_zoom_atual = 0.0f;
 float gfx_opacidade_grupo = 1.0f;
 float gfx_osd_mult = 1.0f;
 float gfx_hdr_ui = 1.0f;
@@ -290,6 +291,7 @@ static const char *FS_CABECA =
   "uniform float uVarre;\n"
   "uniform vec4  uVeu;     // GFX_CARD: dois veus da base (fracao, alfa)\n"
   "uniform float uDesliza;\n"
+  "uniform float uDeslizaZoom;\n"
   "#if !defined(GL_ES) || defined(GL_FRAGMENT_PRECISION_HIGH)\n"
   "uniform highp vec2 uPar;\n"
   "#else\n"
@@ -500,7 +502,10 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "#else\n"
   "  float ra = uAspect / max(uTexAsp, 0.01);\n"
   "  float contem = (uForceCover < 0.5 && uTexAsp > 0.05 && (ra < 0.80 || ra > 1.25)) ? 1.0 : 0.0;\n"
-  "  vec2 uv0 = cover(vUv);\n"
+  "  vec2 uv0 = cover(vUv) - 0.5;\n"
+  "  float ca = cos(uDesliza), sa = sin(uDesliza);\n"
+  "  float zoom = uDeslizaZoom > 0.0 ? 1.0 - uDeslizaZoom : 1.0 - abs(uDesliza) * 1.7;\n"
+  "  uv0 = mat2(ca, -sa, sa, ca) * uv0 * zoom + 0.5;\n"
   "  if (contem > 0.5) {\n"
   "    uv0 = vUv;\n"
   "    if (ra > 1.0) uv0.x = (uv0.x - 0.5) * ra + 0.5;\n"
@@ -596,7 +601,18 @@ static const char *FS_CORPO[GFX_NMODOS] = {
 
   // GFX_COR — retangulo/pilula de cor solida
   "void main(){\n"
-  "  float m = bordaR(vUv, uRaio, uAspect);\n"
+  "  float m;\n"
+  "  if (uPar.x > 0.5) {\n"
+  "    float asp = max(uAspect, 0.001);\n"
+  "    float r = min(uRaio, min(0.5, asp * 0.5));\n"
+  "    NV_HP vec2 p = (vUv - 0.5) * vec2(asp, 1.0);\n"
+  "    float cx = -0.5 * asp + r;\n"
+  "    NV_HP vec2 q = abs(p - vec2((cx + 0.5 * asp) * 0.5, 0.0))\n"
+  "                    - vec2(max(0.0, (0.5 * asp - cx) * 0.5), 0.5);\n"
+  "    float dr = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);\n"
+  "    float dc = length(p - vec2(cx, 0.0)) - r;\n"
+  "    m = borda(min(dr, dc));\n"
+  "  } else m = bordaR(vUv, uRaio, uAspect);\n"
   "  if (m <= 0.001) discard;\n"
   "  gl_FragColor = vec4(uCor.rgb, uCor.a*m);\n"
   "}\n",
@@ -739,6 +755,8 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "}\n"
   "void main(){\n"
   "  vec2 uv = (uPar.y > 0.5) ? vec2(vUv.x, 1.0 - vUv.y) : vUv;\n"
+  "  uv = mat2(cos(uDesliza), -sin(uDesliza), sin(uDesliza), cos(uDesliza))\n"
+  "     * (uv - 0.5) * (uDeslizaZoom > 0.0 ? 1.0 - uDeslizaZoom : 1.0 - abs(uDesliza) * 1.7) + 0.5;\n"
   "  vec3 t = uPar.x > 1.5 ? nv_bspline(uv) : texture2D(uTex, uv).rgb;\n"
   "  vec3 c = mix(t, uCor.rgb, uFoco);\n"
   "  gl_FragColor = uPar.x > 0.5 ? nv_dither(c, uCor.a) : vec4(c, uCor.a);\n"
@@ -1227,6 +1245,7 @@ static const char *FS_CORPO[GFX_NMODOS] = {
   "}\n"
   "void main(){\n"
   "  float m = bordaR(vUv, uRaio, uAspect);\n"
+  "  if (uPar.x > 0.5) m = max(m, step(0.5, vUv.x));\n"
   "  if (m <= 0.001) discard;\n"
   "  float t = vUv.x * 0.78 + vUv.y * 0.22 + 0.10 * sin(uTempo * 0.7);\n"
   "  vec3 c = grad3(t) + (1.0 - vUv.y) * 0.06;\n"
@@ -1796,6 +1815,7 @@ static int progMontar(int m) {
   progs[m].varre  = glGetUniformLocation(p, "uVarre");
   progs[m].veu    = glGetUniformLocation(p, "uVeu");
   progs[m].desl   = glGetUniformLocation(p, "uDesliza");
+  progs[m].deslZoom = glGetUniformLocation(p, "uDeslizaZoom");
   progs[m].fundo  = glGetUniformLocation(p, "uFundo");
   progs[m].acento = glGetUniformLocation(p, "uAcento");
   progs[m].grad0  = glGetUniformLocation(p, "uGrad0");
@@ -2709,6 +2729,7 @@ void gfx_rect(GfxRect r, GLuint tex, GfxModo modo, float foco,
     glUniform4fv(P->veu, 1, gfx_veu_na_arte ? zero : gfx_veu_card_atual);
   }
   if (P->desl >= 0)   glUniform1f(P->desl, gfx_desliza_atual);
+  if (P->deslZoom >= 0) glUniform1f(P->deslZoom, gfx_desliza_zoom_atual);
   // So os tres modos de rampa declaram uFundo: e uma chamada por destaque ou
   // fundo de detalhe desenhado, nao por retangulo.
   if (P->fundo >= 0)  glUniform3f(P->fundo, NV_COR_FUNDO_R, NV_COR_FUNDO_G, NV_COR_FUNDO_B);
@@ -4353,6 +4374,18 @@ void gfx_vidro_borda(GfxRect r, float raio, float a) {
   gfx_vidro_aro(r, raio, 1.0f, 1, 1, 1, 0.22f * a);
   gfx_brilho_topo(r, raio, 0.50f, 1.0f, 1.0f, 1.0f, 0.18f * a);
 }
+void gfx_vidro_borda_osd(GfxRect r, float raio, float a) {
+  float deslizaAnterior;
+  if (efeitosMinimos || r.w <= 0.0f || r.h <= 0.0f || a <= 0.001f) return;
+  gfx_anel(r, raio, 3.0f, 0.56f, 0.68f, 0.96f, 0.30f * a);
+  gfx_anel(r, raio, 2.0f, 1.0f, 1.0f, 1.0f, 0.30f * a);
+  gfx_brilho_topo(r, raio, 0.18f, 1.0f, 1.0f, 1.0f, 0.30f * a);
+  deslizaAnterior = gfx_desliza_atual;
+  gfx_arco(r, 2.0f, 0.73f, 0.24f, 1.0f, 1.0f, 1.0f, 0.30f * a);
+  gfx_desliza_atual = deslizaAnterior;
+  gfx_arco(r, 2.4f, 0.20f, 0.28f, 0.45f, 0.63f, 1.0f, 0.30f * a);
+  gfx_desliza_atual = deslizaAnterior;
+}
 void gfx_vidro_aro(GfxRect r, float raio, float esp, float cr, float cg, float cb, float ca) {
   if (!ajustes_vidro_contorno()) return;
   gfx_anel(r, raio, esp, cr, cg, cb, ca);
@@ -4717,6 +4750,10 @@ void gfx_snap_encerrar(void) {
 static char dirIcones[512];
 static GLuint smartphoneTex;
 static int smartphoneTentou;
+#define GFX_ICONE_CACHE_N 256
+typedef struct { char nome[64]; GLuint tex; } IconeArquivo;
+static IconeArquivo iconeArquivos[GFX_ICONE_CACHE_N];
+static int nIconeArquivos;
 
 // O TPK atualiza somente libnuvio.so: res/art ainda pode vir de um pacote
 // anterior ao botao do celular. Um icone essencial novo precisa acompanhar o
@@ -4753,6 +4790,14 @@ static GLuint smartphoneObter(void) {
 }
 
 static void iconesEncerrar(void) {
+  for (int i = 0; i < nIconeArquivos; i++) {
+    if (iconeArquivos[i].tex) {
+      gfx_tex_esquecer(iconeArquivos[i].tex);
+      glDeleteTextures(1, &iconeArquivos[i].tex);
+    }
+  }
+  memset(iconeArquivos, 0, sizeof iconeArquivos);
+  nIconeArquivos = 0;
   if (smartphoneTex) {
     gfx_tex_esquecer(smartphoneTex);
     glDeleteTextures(1, &smartphoneTex);
@@ -4761,24 +4806,73 @@ static void iconesEncerrar(void) {
   smartphoneTentou = 0;
 }
 
+static GLuint iconeArquivoObter(const char *nome) {
+  char caminho[600];
+  SDL_Surface *s, *rgba;
+  GLuint tex;
+  int i;
+  for (i = 0; i < nIconeArquivos; i++)
+    if (!strcmp(iconeArquivos[i].nome, nome))
+      return iconeArquivos[i].tex;
+  if (nIconeArquivos >= GFX_ICONE_CACHE_N) {
+    static int avisou;
+    if (!avisou) { printf("[icone] cache de arquivos cheio\n"); avisou = 1; }
+    return 0;
+  }
+  i = nIconeArquivos++;
+  snprintf(iconeArquivos[i].nome, sizeof iconeArquivos[i].nome, "%s", nome);
+  if (!dirIcones[0]) {
+    printf("[icone] diretorio nao configurado: %s\n", nome);
+    return 0;
+  }
+  snprintf(caminho, sizeof caminho, "%s/%s.png", dirIcones, nome);
+  s = IMG_Load(caminho);
+  if (!s) {
+    printf("[icone] nao foi possivel carregar %s: %s\n", caminho, IMG_GetError());
+    return 0;
+  }
+  rgba = SDL_ConvertSurfaceFormat(s, SDL_PIXELFORMAT_ABGR8888, 0);
+  SDL_FreeSurface(s);
+  if (!rgba) {
+    printf("[icone] conversao falhou para %s: %s\n", caminho, SDL_GetError());
+    return 0;
+  }
+  glGenTextures(1, &tex);
+  if (tex) {
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, rgba->w, rgba->h, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, rgba->pixels);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    gfx_tex_esquecer(0);
+  }
+  SDL_FreeSurface(rgba);
+  if (!tex) printf("[icone] textura OpenGL nao criada para %s\n", caminho);
+  iconeArquivos[i].tex = tex;
+  return tex;
+}
+
 void gfx_icones_dir(const char *dirArte) {
-  snprintf(dirIcones, sizeof dirIcones, "%s/icones", dirArte ? dirArte : ".");
+  char novo[sizeof dirIcones];
+  snprintf(novo, sizeof novo, "%s/icones", dirArte ? dirArte : ".");
+  if (strcmp(dirIcones, novo)) {
+    iconesEncerrar();
+    snprintf(dirIcones, sizeof dirIcones, "%s", novo);
+  }
 }
 
 void gfx_icone(GfxRect r, const char *nome, float cr, float cg, float cb, float ca) {
-  char cam[600];
   GLuint t;
   if (!nome || !nome[0] || ca <= 0.0f || r.w <= 0.0f || r.h <= 0.0f) return;
   if (!strcmp(nome, "aj_smartphone")) t = smartphoneObter();
   else {
     if (!dirIcones[0]) return;
-    // Caminho ABSOLUTO: o diretorio de trabalho do app nao e a pasta da arte,
-    // e com caminho relativo o IMG_Load falha e o icone some sem erro.
-    // Mesma armadilha ja documentada em extras_caminho_marca.
-    snprintf(cam, sizeof cam, "%s/%s.png", dirIcones, nome);
-    // Pede pela largura de desenho: um icone de 38px nao precisa dos 128 do
-    // arquivo, e o teto por uso e o que mantem o cache fora do vermelho.
-    t = tex_obter_larg(cam, r.w);
+    // OSD icons are tiny, local, and essential; loading them through the
+    // asynchronous poster cache can leave the controls blank under media load.
+    t = iconeArquivoObter(nome);
   }
   if (!t) return;
   gfx_tex_aspect_atual = 0.0f;   // o arquivo ja e quadrado

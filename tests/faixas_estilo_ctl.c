@@ -1,6 +1,6 @@
 // ESTILO TAB CONTROLS (owner, 11/10): OK on Tamanho/Opacidade/Posicao/Atraso opens
-// a slider under the item, Cor opens the swatch palette, Fonte opens the font
-// list; Back closes the control before the panel; the panel never changes height.
+// a slider under the item, Cor opens the swatch palette, Fonte shows the fixed
+// SF Pro face; Back closes the control before the panel.
 #include "../src/faixas.c"
 #include <assert.h>
 static VideoFaixa emb[1];
@@ -97,44 +97,27 @@ int main(void) {
   assert(alturaEstilo() == h0);
   tecla(SDLK_RETURN, 0); assert(ctl == -1 && estilo.cor == VIDEO_LEG_NCORES - 1);
 
-  // Fonte: the list opens, the panel keeps its height, the choice is live.
+  // Fonte: SF Pro Display is fixed and arrows cannot select another family.
   irPara(1);
   tecla(SDLK_RETURN, 0); assert(ctl == 1 && estTipo(ctl) == 3 && ctlSub == TXT_FAMILIA_INTER);
-  tecla(SDLK_RIGHT, 0); assert(estilo.familia == 1);
-  tecla(SDLK_DOWN, 0); assert(estilo.familia == 3);
-  tecla(SDLK_UP, 0); tecla(SDLK_LEFT, 0); assert(estilo.familia == 0);
-  tecla(SDLK_UP, 0); assert(estilo.familia == 0);
-  assert(alturaEstilo() > h0); // imported rows remain fully visible
+  tecla(SDLK_RIGHT, 0); tecla(SDLK_DOWN, 0); tecla(SDLK_UP, 0);
+  assert(estilo.familia == TXT_FAMILIA_INTER && ctlSub == TXT_FAMILIA_INTER);
+  assert(alturaEstilo() == h0);
   tecla(SDLK_BACKSPACE, 0); assert(ctl == -1);
-
-  // The same in-player menu reaches imported faces, applies them, and reopens
-  // with the correct check/focus. Picking a bundled face clears the override.
-  tecla(SDLK_RETURN, 0); ctlSub = TXT_FAMILIA_N - 2;
-  tecla(SDLK_DOWN, 0); assert(fonteLocal == 0 && ctlSub == TXT_FAMILIA_N);
-  tecla(SDLK_RETURN, 0); assert(ctl == -1);
-  tecla(SDLK_RETURN, 0); assert(ctlSub == TXT_FAMILIA_N);
-  estEscolher(TXT_FAMILIA_N + 1); assert(fonteLocal == 1);
-  estEscolher(2); assert(fonteLocal == -1 && estilo.familia == 2);
-  estilo.familia = 0; ctl = -1;
-
-  // Hover only focuses: nothing is applied until the click.
-  tecla(SDLK_RETURN, 0); ponteiroSub(4, 0); assert(ctlSub == 4 && estilo.familia == 0);
-  ponteiroEscolher(4, 0); assert(estilo.familia == 4 && ctl == -1);
 
   // Rows without a control still act on OK; Restaurar resets.
   irPara(8); tecla(SDLK_RETURN, 0); assert(ctl == -1 && estilo.negrito == 1);
   irPara(9); tecla(SDLK_RETURN, 0); assert(estilo.tamanho == 120 && estilo.familia == TXT_FAMILIA_INTER);
 
-  // Authored ASS values stay preserved until the user explicitly changes a
-  // field. The controls remain editable, as in the upstream player.
+  // Authored ASS keeps its styling except for the globally fixed SF Pro font.
   ass = 1;
-  irPara(1); assert(estiloPreservadoAss(1));
+  irPara(1); assert(!estiloPreservadoAss(1));
   tecla(SDLK_RETURN, 0); assert(ctl == 1);
-  tecla(SDLK_RIGHT, 0); assert(!estiloPreservadoAss(1));
+  tecla(SDLK_RIGHT, 0); assert(estilo.familia == TXT_FAMILIA_INTER);
   irPara(2); assert(estiloPreservadoAss(2));
   tecla(SDLK_RETURN, 0); assert(ctl == 2);
   tecla(SDLK_RIGHT, 0); assert(!estiloPreservadoAss(2));
   irPara(0); tecla(SDLK_RETURN, 0); assert(ctl == 0);                 // size stays a slider
-  puts("estilo controls: sliders, palette and font list open in place ok");
+  puts("estilo controls: sliders, palette and fixed SF Pro font option open in place ok");
   return 0;
 }

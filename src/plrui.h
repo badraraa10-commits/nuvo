@@ -39,6 +39,8 @@ void plrui_botao_repouso(GfxRect r, float a);
 void plrui_botao_repouso_video(GfxRect r, float a);
 // OSD disc: shared glass at 52%; glass off uses an opacity-dependent tint.
 void plrui_disco_osd(GfxRect r, float a);
+// OSD control circles: dark solid at rest, white on hover, with a liquid rim.
+void plrui_disco_osd_hover(GfxRect r, float a, int hover);
 
 // Botao de ilha (.btn do mockup: 60 de altura, 21/600, icone 22): devolve a
 // largura. `foco` 0..1 (mola). Desenha em (x, y).
@@ -66,13 +68,17 @@ float plrui_dicas_video(const char *const *teclas, const char *const *rotulos, i
 // desliza entre os chips (sel) e esmaece ao entrar/sair do segmentado (ed).
 float plrui_seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
                 float x, float y, float a);
+float plrui_seg_escala(const char *const *rotulos, const int *contagem, int n,
+                       float sel, float ed, float x, float y, float a,
+                       TxtEstilo estilo, float escala);
 
-// A BARRA DE PROGRESSO, a mesma em todo lugar (OSD, pausa, ao vivo, trailer):
-// trilho branco 20% com cantos redondos, o buffer a 30%, o andado no acento.
-// `foco` engorda 6 -> 10 e poe a cabeca branca. `caps` sao os cortes da
-// abertura/creditos (fracoes), `nCaps` quantos.
+// Barra compartilhada por pausa, ao vivo e trailer. O OSD usa a variante
+// abaixo com alturas próprias para não alterar esses outros contextos.
 void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
                  const float *caps, int nCaps, float a);
+// OSD do vídeo: altura normal +30% e em foco +50% sobre o trilho de 7,2 px.
+void plrui_barra_osd(float x, float y, float w, float frac, float buf, int foco,
+                     const float *caps, int nCaps, float a);
 
 // TRILHO FINO (4 px, .trilho): carregando, Seekr carregando, lembrete.
 // `cr/cg/cb` < 0 = acento.

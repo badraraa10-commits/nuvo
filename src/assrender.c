@@ -150,6 +150,7 @@ static int assWorkerCriado, assTrackAtivo, assWorkerParar, assPedidoPendente;
 static int assTextoSimples;
 static PlainAssStyle plainPed, plainApl;
 static int plainPedValido, plainAplValido;
+static void ass_contorno_inline_remover(ASS_Track *track);
 static ASS_Style *authoredStyles;
 static int authoredStyleCount;
 
@@ -321,17 +322,22 @@ static unsigned long long ass_amostra_fonte(const unsigned char *p, size_t n) {
 static char assPastaFontes[640], assPastaFontesApp[640];
 static int assUsaSistema;
 static int assVistoNaskh;          /* NotoNaskhArabic-Regular chegou ao libass nesta carga */
-static int assNaskhBold;           /* NotoNaskhArabic-Bold chegou ao libass nesta carga (#335) */
+static int assNaskhBold;           /* Arabic Bold fallback chegou ao libass nesta carga (#335) */
 static int assVistoThai;           /* NotoSansThai-Regular chegou ao libass nesta carga (#369) */
 static char assPastaExtra[640];    /* NV_TPK: pasta de fontes baixadas (dados/fontes) */
 static void ass_fonte_da_pasta(const char *nome, const void *dados, size_t tam, void *u) {
   (void)u;
-  if (!strcmp(nome, "NotoNaskhArabic-Regular.ttf")) assVistoNaskh = 1;
-  if (!strcmp(nome, "NotoNaskhArabic-Bold.ttf")) assNaskhBold = 1;
-  if (!strcmp(nome, "NotoSansThai-Regular.ttf")) assVistoThai = 1;
+  /* Normal ASS weight is Regular, but Nuvio subtitles use Semibold. Keep that
+   * face as the default and retain the real Bold alternative. */
+  if (!strcmp(nome, "SFProDisplay-Regular.ttf") ||
+      !strcmp(nome, "SFProDisplay-Light.ttf") ||
+      !strcmp(nome, "SFProDisplay-Medium.ttf")) return;
+  if (!strcmp(nome, "NuvioNaskhFallback-Regular.ttf")) assVistoNaskh = 1;
+  if (!strcmp(nome, "NuvioArabicGlyphFallback-Bold.ttf")) assNaskhBold = 1;
+  if (!strcmp(nome, "NuvioThaiFallback-Regular.ttf")) assVistoThai = 1;
   /* The UI subset shares the family name but lacks mixed-script glyphs.
    * Plain subtitles use the verified complete face; leave UI selection intact. */
-  if (!strcmp(nome, "NotoNaskhArabic-Subset.ttf")) return;
+  if (!strcmp(nome, "NuvioNaskhFallback-Subset.ttf")) return;
   ass_add_font(assLib, nome, (const char *)dados, (int)tam);
 }
 #ifdef NV_TPK
@@ -341,12 +347,12 @@ static void ass_subset_naskh_locked(void) {
    * letras: sem juncao, mas legiveis, em vez de quadrados. */
   char r[700]; FILE *f; long n = 0; char *b;
   if (!assLib || !assPastaFontesApp[0]) return;
-  snprintf(r, sizeof r, "%s/NotoNaskhArabic-Subset.ttf", assPastaFontesApp);
+  snprintf(r, sizeof r, "%s/NuvioNaskhFallback-Subset.ttf", assPastaFontesApp);
   if (!(f = fopen(r, "rb"))) return;
   fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
   if (n > 4 && n < (1L << 22) && (b = malloc((size_t)n))) {
     if (fread(b, 1, (size_t)n, f) == (size_t)n) {
-      ass_add_font(assLib, "NotoNaskhArabic-Subset.ttf", b, (int)n);
+      ass_add_font(assLib, "NuvioNaskhFallback-Subset.ttf", b, (int)n);
       fprintf(stderr, "[libass] sem NotoNaskhArabic-Regular: usando o recorte da interface\n");
     }
     free(b);
@@ -365,7 +371,7 @@ static void ass_carregar_pasta_locked(void) {
     assrender_ler_pasta_fontes(assPastaFontesApp, ass_fonte_da_pasta, NULL, NULL);
 #ifdef NV_TPK
   /* O res/ do .tpk e o da INSTALACAO (a auto-atualizacao troca so a .so), entao
-   * o NotoNaskhArabic-Regular.ttf, novo na 2.0.2, falta em quem atualizou por
+   * o NuvioNaskhFallback-Regular.ttf, novo na 2.0.2, falta em quem atualizou por
    * dentro do app: o libass nao achava "Noto Naskh Arabic" e caia na Inter, que
    * nao tem arabe (quadradinhos). A copia baixada da tag fica em dados/fontes. */
   if (assPastaExtra[0]) assrender_ler_pasta_fontes(assPastaExtra, ass_fonte_da_pasta, NULL, NULL);
@@ -378,7 +384,7 @@ static void ass_carregar_pasta_locked(void) {
 
 static void ass_aplicar_fontes_locked(void) {
   if (!assRenderer) return;
-  ass_set_fonts(assRenderer, assFallbackFont[0] ? assFallbackFont : NULL, "Arial",
+  ass_set_fonts(assRenderer, assFallbackFont[0] ? assFallbackFont : NULL, "SF Pro Display",
                 ASS_FONTPROVIDER_AUTODETECT, NULL, 1);
 }
 
@@ -424,24 +430,24 @@ static void ass_iniciar_locked(int sistema) {
   }
   ass_set_shaper(assRenderer, ASS_SHAPING_COMPLEX);
   /* Fontes anexadas continuam tendo prioridade. A pasta da plataforma ajuda
-   * o libass a resolver familias instaladas; Inter, distribuida com o app,
+   * o libass a resolver familias instaladas; SF Pro Display, distribuida com o app,
    * evita texto vazio quando a familia pedida nao existe. */
 #ifdef __EMSCRIPTEN__
   snprintf(fontDir, sizeof fontDir, "%s", "/usr/share/fonts");
-  snprintf(fallbackFont, sizeof fallbackFont, "%s", "/app/fonts/InterDisplay-Regular.ttf");
+  snprintf(fallbackFont, sizeof fallbackFont, "%s", "/app/fonts/SFProDisplay-Semibold.ttf");
   if (access(fontDir, R_OK) != 0) snprintf(fontDir, sizeof fontDir, "%s", "/app/fonts");
 #else
   {
     char *base = SDL_GetBasePath();
     if (base) {
       snprintf(fontDir, sizeof fontDir, "%sfonts", base);
-      snprintf(fallbackFont, sizeof fallbackFont, "%sfonts/InterDisplay-Regular.ttf", base);
+      snprintf(fallbackFont, sizeof fallbackFont, "%sfonts/SFProDisplay-Semibold.ttf", base);
       SDL_free(base);
     }
     if (access(fontDir, R_OK) != 0)
       snprintf(fontDir, sizeof fontDir, "%s", "deploy/app/fonts");
     if (access(fallbackFont, R_OK) != 0)
-      snprintf(fallbackFont, sizeof fallbackFont, "%s", "deploy/app/fonts/InterDisplay-Regular.ttf");
+      snprintf(fallbackFont, sizeof fallbackFont, "%s", "deploy/app/fonts/SFProDisplay-Semibold.ttf");
 #ifdef NV_ANDROID
     /* Android: a pasta de fontes e a que o NuvioActivity extraiu (<arte>/../fonts,
      * ja achada acima). Nao ha /usr/share/fonts; o sistema entra so como
@@ -453,7 +459,7 @@ static void ass_iniciar_locked(int sistema) {
         snprintf(r, sizeof r, "%s/../fonts", env);
         if (access(r, R_OK) == 0) {
           snprintf(fontDir, sizeof fontDir, "%s", r);
-          snprintf(fallbackFont, sizeof fallbackFont, "%s/InterDisplay-Regular.ttf", r);
+          snprintf(fallbackFont, sizeof fallbackFont, "%s/SFProDisplay-Semibold.ttf", r);
         }
       }
     }
@@ -471,7 +477,7 @@ static void ass_iniciar_locked(int sistema) {
         snprintf(r, sizeof r, "%s/../fonts", env);
         if (access(r, R_OK) == 0) {
           snprintf(fontDir, sizeof fontDir, "%s", r);
-          snprintf(fallbackFont, sizeof fallbackFont, "%s/InterDisplay-Regular.ttf", r);
+          snprintf(fallbackFont, sizeof fallbackFont, "%s/SFProDisplay-Semibold.ttf", r);
         }
       }
     }
@@ -596,7 +602,7 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
     }
     for (int i = 0; i < authoredStyleCount; i++) {
       ASS_Style *original = &authoredStyles[i];
-      char *font = strdup(p->overrides & PLAIN_ASS_FONT ? p->font : original->FontName);
+      char *font = strdup(p->font);
       if (!font) return;
       s = &assTrack->styles[i];
       free(s->FontName); *s = *original; s->FontName = font;
@@ -606,17 +612,27 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
         s->BorderStyle = 1;
         s->Outline = p->border == 1 ? 2 : 0;
         s->Shadow = p->border == 2 ? 4 : 0;
+        s->Blur = p->border == 2 ? 4 : 0;
+        if (p->border == 2) {
+          s->OutlineColour = (uint32_t)p->outlineRgb << 8;
+          s->BackColour = (uint32_t)p->outlineRgb << 8;
+        }
       }
+      s->Italic = 0;
       if (p->overrides & PLAIN_ASS_BG) {
         s->BorderStyle = p->background ? 4 : 1;
-        s->BackColour = p->background ? (unsigned)(255 - p->background * 255 * 16 / 100) : 46u;
+        s->BackColour = p->background ? (unsigned)(255 - p->background * 255 * 16 / 100)
+                      : (p->border == 2 ? 0u : 46u);
       }
       // BackColour carries shadow RGB unless it is a background box.
       if ((p->overrides & PLAIN_ASS_OUTLINE) && s->BorderStyle == 1)
-        s->BackColour = ((uint32_t)p->outlineRgb << 8) | (s->BackColour & 255u);
+        s->BackColour = ((uint32_t)p->outlineRgb << 8) |
+                        (p->border == 2 ? 0u : (s->BackColour & 255u));
       if (p->overrides & PLAIN_ASS_POS) s->MarginV = p->marginV * assTrack->PlayResY / 1080;
       if (p->overrides & PLAIN_ASS_BOLD) s->Bold = p->bold;
+      s->Italic = 0;
     }
+    if (p->overrides & PLAIN_ASS_BORDER) ass_contorno_inline_remover(assTrack);
     /* Flush cached event layout after an explicit style change or reset. */
     ass_set_selective_style_override_enabled(assRenderer, ASS_OVERRIDE_BIT_MARGINS);
     ass_set_selective_style_override_enabled(assRenderer, 0);
@@ -633,13 +649,15 @@ static void ass_plain_style_locked(const PlainAssStyle *p) {
   s->PrimaryColour = s->SecondaryColour = ((uint32_t)p->rgb << 8);
   s->OutlineColour = (uint32_t)p->outlineRgb << 8;
   // BorderStyle=4 uses BackColour for the existing black background box.
-  // Without that box, BackColour is the shadow, at its original opacity.
+  // Match SmartTube's 2dp offset/radius at 720p; ASS alpha is inverse.
   s->BackColour = p->background ? (unsigned)(255 - (p->background * 255 * 16 / 100))
-                   : (p->border == 2 ? (uint32_t)p->outlineRgb << 8 : 0u) | 46u;
-  s->Bold = p->bold ? 1 : 0;
+                   : (p->border == 2 ? ((uint32_t)p->outlineRgb << 8) : 0u) |
+                     (p->border == 2 ? 0u : 46u);
+  s->Bold = p->bold;
   s->BorderStyle = p->background ? 4 : 1;
   s->Outline = p->border == 1 ? 2 : 0;
   s->Shadow = p->border == 2 ? 4 : 0;
+  s->Blur = p->border == 2 ? 4 : 0;
   s->MarginV = p->marginV;
   s->MarginL = s->MarginR = 130;
   /* Direct style edits leave libass's per-event collision position cached.
@@ -860,6 +878,118 @@ static GLuint ass_textura_locked(int slot, const AssCpuImage *im) {
   return assTex[slot].tex;
 }
 
+static size_t ass_tag_formato_tamanho(const char *p) {
+  static const char *const tags[] = {
+    "fscx", "fscy", "frx", "fry", "frz", "fsp", "fax", "fay", "fs"
+  };
+  if (!p || *p != '\\') return 0;
+  for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) {
+    size_t n = strlen(tags[i]);
+    if (!strncmp(p + 1, tags[i], n)) {
+      const char *end = p + 1 + n;
+      while (*end && *end != '\\' && *end != '}') end++;
+      return (size_t)(end - p);
+    }
+  }
+  return 0;
+}
+
+static int ass_fontes_inline_sfpro(ASS_Track *track) {
+  if (!track) return 0;
+  for (int i = 0; i < track->n_styles; i++) {
+    ASS_Style *style = &track->styles[i];
+    if (!style->FontName || strcmp(style->FontName, "SF Pro Display")) {
+      char *nome = strdup("SF Pro Display");
+      if (!nome) return 0;
+      free(style->FontName);
+      style->FontName = nome;
+    }
+    style->Italic = 0;
+    style->ScaleX = style->ScaleY = 100;
+    style->Spacing = style->Angle = 0;
+  }
+  for (int i = 0; i < track->n_events; i++) {
+    char *open = track->events[i].Text;
+    if (!open) continue;
+    while ((open = strchr(open, '{')) != NULL) {
+      char *close = strchr(open + 1, '}');
+      if (!close) break;
+      for (char *p = open + 1; p < close;) {
+        size_t remove = 0;
+        if (p[0] == '\\' && p[1] == 't' && p[2] == '(') {
+          int depth = 0;
+          char *end = p + 2;
+          do {
+            if (*end == '(') depth++;
+            else if (*end == ')') depth--;
+            end++;
+          } while (end < close && depth > 0);
+          if (!depth) remove = (size_t)(end - p);
+        } else {
+          remove = ass_tag_formato_tamanho(p);
+        }
+        if (remove) {
+          memmove(p, p + remove, strlen(p + remove) + 1);
+          close -= remove;
+        } else if (p + 2 < close && p[0] == '\\' && p[1] == 'f' && p[2] == 'n') {
+          char *end = p + 3;
+          while (end < close && *end != '\\') end++;
+          size_t removed = (size_t)(end - p);
+          memmove(p, end, strlen(end) + 1);
+          close -= removed;
+        } else if (p + 1 < close && p[0] == '\\' && p[1] == 'i' &&
+                   (p[2] == '0' || p[2] == '1' || p[2] == '\\' || p[2] == '}')) {
+          size_t removed = p[2] == '0' || p[2] == '1' ? 3u : 2u;
+          memmove(p, p + removed, strlen(p + removed) + 1);
+          close -= removed;
+        } else {
+          p++;
+        }
+      }
+      open = close + 1;
+    }
+  }
+  return 1;
+}
+
+static size_t ass_tag_contorno_tamanho(const char *p) {
+  static const char *const tags[] = {
+    "xbord", "ybord", "xshad", "yshad", "blur", "bord", "shad", "be", "4a", "4c"
+  };
+  if (!p || *p != '\\') return 0;
+  for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) {
+    size_t n = strlen(tags[i]);
+    if (!strncmp(p + 1, tags[i], n)) {
+      const char *end = p + 1 + n;
+      while (*end && *end != '\\' && *end != '}') end++;
+      return (size_t)(end - p);
+    }
+  }
+  return 0;
+}
+
+static void ass_contorno_inline_remover(ASS_Track *track) {
+  if (!track) return;
+  for (int i = 0; i < track->n_events; i++) {
+    char *open = track->events[i].Text;
+    if (!open) continue;
+    while ((open = strchr(open, '{')) != NULL) {
+      char *close = strchr(open + 1, '}');
+      if (!close) break;
+      for (char *p = open + 1; p < close;) {
+        size_t removido = ass_tag_contorno_tamanho(p);
+        if (removido) {
+          memmove(p, p + removido, strlen(p + removido) + 1);
+          close -= removido;
+        } else {
+          p++;
+        }
+      }
+      open = close + 1;
+    }
+  }
+}
+
 static int ass_carregar(const char *corpo, size_t tamanho, unsigned geracao, int manter, int simples) {
   ASS_Track *track;
   char *copia;
@@ -880,9 +1010,13 @@ static int ass_carregar(const char *corpo, size_t tamanho, unsigned geracao, int
     ass_diag("libass: documento ASS invalido ou incompleto");
     pthread_mutex_unlock(&assTrava); return 0;
   }
+  if (!ass_fontes_inline_sfpro(track)) {
+    ass_free_track(track);
+    ass_diag("libass: memoria insuficiente ao aplicar fonte SF Pro Display");
+    pthread_mutex_unlock(&assTrava); return 0;
+  }
   if (simples) {
-    /* Converted plain text follows Unicode layout, not VSFilter's legacy
-     * per-style-run layout. Keep authored ASS compatibility unchanged. */
+    /* Plain captions use Unicode layout; authored ASS keeps its layout. */
     ass_track_set_feature(track, ASS_FEATURE_WHOLE_TEXT_LAYOUT, 1);
     ass_track_set_feature(track, ASS_FEATURE_BIDI_BRACKETS, 1);
   }
@@ -959,18 +1093,18 @@ static void ass_garantir_naskh(void) {
   char *buf; long n = 0; FILE *f;
   if (pronto || tentativas >= 1) return;
   if (arte && arte[0]) {
-    snprintf(caminho, sizeof caminho, "%s/../fonts/NotoNaskhArabic-Regular.ttf", arte);
+    snprintf(caminho, sizeof caminho, "%s/../fonts/NuvioNaskhFallback-Regular.ttf", arte);
     if (access(caminho, R_OK) == 0) { pronto = 1; return; }
   }
   if (!dados_dir() || !dados_dir()[0]) return;
   if (!dados_caminho(pasta, sizeof pasta, "fontes")) goto falhou;
-  snprintf(caminho, sizeof caminho, "%s/NotoNaskhArabic-Regular.ttf", pasta);
+  snprintf(caminho, sizeof caminho, "%s/NuvioNaskhFallback-Regular.ttf", pasta);
   if (access(caminho, R_OK) != 0) {
     if (NV_VERSAO[0] < '0' || NV_VERSAO[0] > '9') { pronto = 1; return; }
     for (v = NV_VERSAO; *v; v++) if (!((*v >= '0' && *v <= '9') || *v == '.')) { pronto = 1; return; }
     tentativas++;
     mkdir(pasta, 0755);
-    snprintf(url, sizeof url, "https://raw.githubusercontent.com/iqui27/nuvio-native-legacy/v%s/deploy/app/fonts/NotoNaskhArabic-Regular.ttf", NV_VERSAO);
+    snprintf(url, sizeof url, "https://raw.githubusercontent.com/iqui27/nuvio-native-legacy/v%s/deploy/app/fonts/NuvioNaskhFallback-Regular.ttf", NV_VERSAO);
     buf = rede_baixar_bin(url, 20, &n);
     if (!buf || n < 100000 || n > 400000 || !assrender_bytes_sao_fonte((const unsigned char *)buf, 4)) {
       fprintf(stderr, "[libass] NotoNaskhArabic-Regular nao veio da tag v%s (%ld bytes)\n", NV_VERSAO, buf ? n : -1L);
@@ -984,8 +1118,8 @@ static void ass_garantir_naskh(void) {
     fprintf(stderr, "[libass] NotoNaskhArabic-Regular baixada da tag v%s (%ld bytes)\n", NV_VERSAO, n);
     /* Negrito real (#335), de cortesia: sem ele o libass cai no "sem negrito"
      * para trilhas com arabe, que e o comportamento antigo seguro. */
-    snprintf(url, sizeof url, "https://raw.githubusercontent.com/iqui27/nuvio-native-legacy/v%s/deploy/app/fonts/NotoNaskhArabic-Bold.ttf", NV_VERSAO);
-    snprintf(caminho, sizeof caminho, "%s/NotoNaskhArabic-Bold.ttf", pasta);
+    snprintf(url, sizeof url, "https://raw.githubusercontent.com/iqui27/nuvio-native-legacy/v%s/deploy/app/fonts/NuvioArabicGlyphFallback-Bold.ttf", NV_VERSAO);
+    snprintf(caminho, sizeof caminho, "%s/NuvioArabicGlyphFallback-Bold.ttf", pasta);
     buf = rede_baixar_bin(url, 20, &n);
     if (buf && n > 100000 && n < 400000 && assrender_bytes_sao_fonte((const unsigned char *)buf, 4)) {
       snprintf(tmp, sizeof tmp, "%s.tmp", caminho);

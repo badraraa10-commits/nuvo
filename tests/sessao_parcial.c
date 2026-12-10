@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include "nvtmp.h"
 
+static int modo;   /* 0 transporte, 1 token torto, 2 token valido, 3 falha ao gravar */
 static const char *pasta(void) { const char *d = getenv("NV_T_DIR"); return d && *d ? d : nvt_dir(); }
 char *dados_ler(const char *nome) {
   char c[600]; FILE *f; long n; char *b;
@@ -28,6 +29,7 @@ char *dados_ler(const char *nome) {
 }
 int dados_gravar(const char *nome, const char *conteudo) {
   char c[600]; FILE *f;
+  if (modo == 3 && !strcmp(nome, "sessao.txt")) return 0;
   snprintf(c, sizeof c, "%s/%s", pasta(), nome);
   f = fopen(c, "wb"); if (!f) return 0; fputs(conteudo ? conteudo : "", f); fclose(f); return 1;
 }
@@ -39,7 +41,6 @@ const char *i18n(const char *s) { return s; }
 
 #define JWT_BOM "x.eyJzdWIiOiJ1MSIsImV4cCI6NDEwMjQ0NDgwMH0.y"
 #define JWT_SEM_SUB "x.eyJleHAiOjQxMDI0NDQ4MDB9.y"   /* {"exp":4102444800} */
-static int modo;   /* 0 sem resposta (transporte) ; 1 resposta 200 com token torto */
 int nuvem_pronta(void) { return 1; }
 const char *nuvem_base_login(void) { return "https://login.exemplo/tv"; }
 int nuvem_erro_ausente(const char *c) { (void)c; return 0; }
@@ -49,6 +50,7 @@ const char *nuvem_ultimo_erro(void) { return "curl 35: SSL connect error"; }
 char *nuvem_post(const char *caminho, const char *corpo, const char *bearer, int *status) {
   (void)caminho; (void)corpo; (void)bearer;
   if (modo == 1) { *status = 200; return strdup("{\"access_token\":\"naoejwt\",\"refresh_token\":\"r\"}"); }
+  if (modo == 2 || modo == 3) { *status = 200; return strdup("{\"access_token\":\"" JWT_BOM "\",\"refresh_token\":\"r\"}"); }
   *status = 0; return NULL;
 }
 char *nuvem_rpc_com(const char *f, const char *c, const char *b, int *s) { return nuvem_post(f, c, b, s); }
@@ -111,6 +113,25 @@ int main(void) {
   esperar();
   confere("200 com token que nao e JWT: nao vira sessao", !sessao_logada() && !temArquivo());
   confere("  estado volta a DESLOGADO", sessao_estado() == SES_DESLOGADO);
+  confere("  erro identifica resposta auth invalida",
+          !strncmp(sessao_erro_email(), "[AUTH_RESPONSE_INVALID", 22));
+  modo = 3;
+  sessao_login_email("a@b.test", "senha");
+  esperar();
+  confere("falha ao gravar: login valido nao vira sessao em memoria", !sessao_logada());
+  confere("  falha ao gravar: nenhum arquivo de sessao criado", !temArquivo());
+  confere("  falha ao gravar: usuario recebe erro local", strstr(sessao_erro_email(), "Não foi possível agora") != NULL);
+  confere("  erro identifica falha local de persistencia",
+          !strncmp(sessao_erro_email(), "[SESSION_SAVE_FAILED]", 21));
+  confere("  erro local mostra etapa e errno sem dados sensiveis",
+          strstr(sessao_erro_email(), "stage=mock errno=5") != NULL);
+  sessao_login_comecar();
+  esperar();
+  confere("falha ao gravar sessao anonima: pedido QR termina em erro", sessao_estado() == SES_ERRO);
+  confere("  falha ao gravar sessao anonima: nao deixa login em memoria", !sessao_logada());
+  confere("  falha ao gravar sessao anonima: nao cria sessao no disco", !temArquivo());
+  confere("  erro QR identifica falha local de persistencia",
+          !strncmp(sessao_erro(), "[SESSION_SAVE_FAILED]", 21));
   printf(falhas ? "FALHOU\n" : "PASSOU\n");
   return falhas ? 1 : 0;
 }

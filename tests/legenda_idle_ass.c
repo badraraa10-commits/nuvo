@@ -21,10 +21,10 @@ int main(void) {
     "Dialogue: 0,0:05:00.00,0:05:02.00,Default,,0,0,0,,Five minutes\n"
     "Dialogue: 0,0:25:00.00,0:25:02.00,Default,,0,0,0,,Twenty five minutes\n";
   size_t len;
-  char *font = ler("deploy/app/fonts/InterDisplay-Regular.ttf", &len);
+  char *font = ler("deploy/app/fonts/SFProDisplay-Regular.ttf", &len);
   assert(font);
   assrender_geracao(484);
-  assert(assrender_adicionar_fonte("InterDisplay-Regular.ttf", font, len));
+  assert(assrender_adicionar_fonte("SFProDisplay-Regular.ttf", font, len));
   free(font);
   assert(assrender_carregar(doc, strlen(doc), 484));
   for (int second = 0; second <= 1501; second++) {

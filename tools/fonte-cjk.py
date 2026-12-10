@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regera deploy/app/fonts/DroidSansFallback-Subset.ttf, a fonte CJK embarcada.
+"""Regera deploy/app/fonts/NuvioCjkGlyphFallback-Subset.ttf, a fonte CJK embarcada.
 
 POR QUE EXISTE. text.c manda japones e chines para uma fonte de RESERVA. Na LG e
 no Mac ela vem do sistema; no WASM da Samsung nao ha fonte de sistema nenhuma, e

@@ -80,43 +80,33 @@ int main(int argc, char **argv) {
   assert(txt_iniciar("deploy/app", 1)); tex_iniciar(64);
   gfx_icones_dir("deploy/app/art");
 
-  // Padrão Inter e troca runtime: a segunda chamada precisa rasterizar uma
-  // nova textura e refletir as métricas reais da Montserrat.
-  int inter = largura(TXT_DET_SIN, texto);
+  // Todas as preferências antigas de família mantêm o UI em SF Pro.
+  int sfpro = largura(TXT_DET_SIN, texto);
   assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   txt_novo_quadro(); int rasterAntes = txt_rasterizadas;
   txt_definir_fonte_interface(TXT_FAMILIA_MONTSERRAT);
-  assert(txt_fonte_interface() == TXT_FAMILIA_MONTSERRAT);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   int montserrat = largura(TXT_DET_SIN, texto);
-  assert(txt_rasterizadas == rasterAntes + 1);
-  assert(inter != montserrat);
+  assert(txt_rasterizadas == rasterAntes);
+  assert(sfpro == montserrat);
 
-  // Cada nova família carrega sob demanda e apresenta fontes reais em três
-  // pesos. Para 25 px, Regular/Medium usam estilos homólogos do renderer.
-  const TxtFamilia familias[] = { TXT_FAMILIA_MONTSERRAT, TXT_FAMILIA_ROBOTO,
-                                  TXT_FAMILIA_ATKINSON };
-  for (int i = 0; i < 3; i++) {
-    txt_definir_fonte_interface(familias[i]);
-    int reg = largura(TXT_DET_META, texto);
-    int med = largura(TXT_DET_BOTAO, texto);
-    int bold = largura(TXT_PAINEL_ITEM, texto);
-    assert(reg > 0 && med > 0 && bold > 0);
+  // Famílias antigas podem continuar gravadas em preferências sincronizadas,
+  // mas não alteram a tipografia da interface. A seleção explícita das legendas
+  // continua independente e pode carregar essas famílias.
+  for (int i = 0; i < TXT_FAMILIA_N; i++) {
+    TxtFamilia familia = (TxtFamilia)i;
+    txt_definir_fonte_interface(familia);
+    assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
+    assert(largura(TXT_DET_SIN, texto) == sfpro);
     txt_novo_quadro();
-    TxtLinha cortada = txt_linha_corta(TXT_DET_SIN, texto, 240, 241, 243, 255, 600.f);
-    txt_novo_quadro();
-    TxtLinha cortadaEsperada = txt_linha_corta_familia(
-        TXT_DET_SIN, texto, 240, 241, 243, 255, 600.f, familias[i]);
-    assert(cortada.tex && cortadaEsperada.tex && cortada.w <= 600);
-    assert(cortada.w == cortadaEsperada.w && cortada.h == cortadaEsperada.h);
-    printf("%s: regular=%d medium=%d bold=%d\n",
-           TXT_FAMILIAS_PT[familias[i]], reg, med, bold);
+    TxtLinha legenda = txt_linha_familia(TXT_LEG_100, texto, 240, 241, 243, 255, familia);
+    assert(legenda.tex && legenda.w > 0 && legenda.h > 0);
   }
 
-  // FONTE DE CADA LINHA (30 idiomas): a familia escolhida desenha o que tem; o que
-  // ela nao tem vai para a Inter embarcada (grego e cirilico na Atkinson e na
-  // Montserrat, vietnamita na Atkinson) e so o CJK sai para uma reserva. A regra
-  // e por linha INTEIRA e por QUALQUER caractere que falte, nao pelo primeiro
-  // fora do ASCII: "OK · 再生" abre com um "·" que a Inter tem.
+  // FONTE DE CADA LINHA (30 idiomas): todas as familias legadas usam SF Pro;
+  // so glifos ausentes dela seguem para as reservas por escrita. A regra e por
+  // linha INTEIRA e por QUALQUER caractere que falte, nao pelo primeiro fora do
+  // ASCII: "OK · 再生" abre com um "·" que a SF Pro tem.
   { const char *gr = "Σεπτέμβριος · Ρυθμίσεις", *vi = "Tiếng Việt · Cài đặt",
                *ru = "Настройки", *pl = "Wrzesień · łódź", *ja = "設定 · 再生",
                *misto = "OK · 再生", *r;
@@ -124,41 +114,42 @@ int main(int argc, char **argv) {
                                  TXT_FAMILIA_ROBOTO, TXT_FAMILIA_ATKINSON };
     for (int i = 0; i < 4; i++) {
       const TxtFamilia f = todas[i];
-      r = txt_fonte_da_linha(f, TXT_DET_SIN, "Only ASCII 123"); assert(r && !strcmp(r, "principal"));
-      r = txt_fonte_da_linha(f, TXT_DET_SIN, pl); assert(r && !strcmp(r, "principal"));
+      const char *fonteUi = f == TXT_FAMILIA_INTER ? "principal" : "sfpro";
+      r = txt_fonte_da_linha(f, TXT_DET_SIN, "Only ASCII 123"); assert(r && !strcmp(r, fonteUi));
+      r = txt_fonte_da_linha(f, TXT_DET_SIN, pl); assert(r && !strcmp(r, fonteUi));
       r = txt_fonte_da_linha(f, TXT_DET_SIN, gr);
-      assert(r && !strcmp(r, f == TXT_FAMILIA_INTER || f == TXT_FAMILIA_ROBOTO ? "principal" : "inter"));
+      assert(r && !strcmp(r, fonteUi));
       r = txt_fonte_da_linha(f, TXT_DET_SIN, vi);
-      assert(r && !strcmp(r, f == TXT_FAMILIA_ATKINSON ? "inter" : "principal"));
+      assert(r && !strcmp(r, fonteUi));
       r = txt_fonte_da_linha(f, TXT_DET_SIN, ru);
-      assert(r && !strcmp(r, f == TXT_FAMILIA_ATKINSON ? "inter" : "principal"));
+      assert(r && !strcmp(r, fonteUi));
       r = txt_fonte_da_linha(f, TXT_DET_SIN, ja); assert(r && !strncmp(r, "reserva:CJK", 11));
       r = txt_fonte_da_linha(f, TXT_DET_SIN, misto); assert(r && !strncmp(r, "reserva:CJK", 11));
       /* e nenhuma delas devolve linha vazia ou de largura zero */
       assert(largura(TXT_DET_SIN, gr) > 0 && largura(TXT_DET_SIN, vi) > 0 && largura(TXT_DET_SIN, ja) > 0);
     }
-    /* decorativo que a Inter nao tem NAO derruba a linha para a reserva */
+    /* decorativo que a SF Pro nao tem NAO derruba a linha para a reserva */
     r = txt_fonte_da_linha(TXT_FAMILIA_INTER, TXT_DET_SIN, "\xe2\x9a\xa1 1080p"); assert(r && !strcmp(r, "principal"));
   }
 
   // O WASM da Samsung nao tem fonte de sistema: so a CJK embarcada. Reabre o
   // renderer fingindo isso (NUVIO_SEM_RESERVA_DE_SISTEMA) e confere que ja e zh
-  // saem da DroidSansFallback-Subset.ttf, e que a linha existe.
+  // saem da reserva CJK embarcada, e que a linha existe.
   txt_definir_fonte_interface(TXT_FAMILIA_INTER);
   txt_encerrar();
   setenv("NUVIO_SEM_RESERVA_DE_SISTEMA", "1", 1);
   assert(txt_iniciar("deploy/app", 1));
   { const char *r = txt_fonte_da_linha(TXT_FAMILIA_INTER, TXT_DET_SIN, "\xe8\xae\xbe\xe7\xbd\xae \xc2\xb7 \xe6\x92\xad\xe6\x94\xbe");
-    assert(r && strstr(r, "DroidSansFallback-Subset.ttf") && !strncmp(r, "reserva:CJK", 11));
+    assert(r && strstr(r, "NuvioCjkGlyphFallback-Subset.ttf") && !strncmp(r, "reserva:CJK", 11));
     assert(largura(TXT_DET_SIN, "\xe8\xae\xbe\xe7\xbd\xae \xc2\xb7 \xe6\x92\xad\xe6\x94\xbe") > 0);
     assert(largura(TXT_DET_SIN, "\xe8\xa8\xad\xe5\xae\x9a") > 0);
-    r = txt_fonte_da_linha(TXT_FAMILIA_ATKINSON, TXT_DET_SIN, "\xce\xa3\xce\xb5\xcf\x80"); assert(r && !strcmp(r, "inter"));
+    r = txt_fonte_da_linha(TXT_FAMILIA_ATKINSON, TXT_DET_SIN, "\xce\xa3\xce\xb5\xcf\x80"); assert(r && !strcmp(r, "sfpro"));
     // Arabe na Samsung (#253, #258): letras base e as formas de apresentacao
     // que o bidi.c produz saem da Noto Sans Arabic embarcada.
     r = txt_fonte_da_linha(TXT_FAMILIA_INTER, TXT_DET_SIN, "\xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7");
-    assert(r && strstr(r, "NotoSansArabic-Regular-Subset.ttf") && !strncmp(r, "reserva:arabe", 13));
+    assert(r && strstr(r, "NuvioArabicSansFallback-Regular-Subset.ttf") && !strncmp(r, "reserva:arabe", 13));
     r = txt_fonte_da_linha(TXT_FAMILIA_INTER, TXT_DET_SIN, "\xef\xbb\xa3\xef\xba\xae\xef\xba\xa3\xef\xba\x92\xef\xba\x8e");
-    assert(r && strstr(r, "NotoSansArabic-Regular-Subset.ttf"));
+    assert(r && strstr(r, "NuvioArabicSansFallback-Regular-Subset.ttf"));
     assert(largura(TXT_DET_SIN, "\xef\xbb\xa3\xef\xba\xae\xef\xba\xa3\xef\xba\x92\xef\xba\x8e") > 0); }
   txt_encerrar();
   unsetenv("NUVIO_SEM_RESERVA_DE_SISTEMA");
@@ -166,23 +157,22 @@ int main(int argc, char **argv) {
   txt_definir_fonte_interface(TXT_FAMILIA_ATKINSON);
 
   // O family explícito da legenda é independente do getter global. A largura
-  // Inter fica igual, mesmo com Atkinson selecionada para a interface.
+  // SF Pro fica igual, mesmo com Atkinson selecionada para a interface.
   txt_definir_fonte_interface(TXT_FAMILIA_ATKINSON);
   txt_novo_quadro();
-  TxtLinha subInterAntes = txt_linha_familia(TXT_LEG_100,
+  TxtLinha subSfProAntes = txt_linha_familia(TXT_LEG_100,
       "Legenda normal: ação, coração e acentuação", 255, 255, 255, 255,
       TXT_FAMILIA_INTER);
   txt_definir_fonte_interface(TXT_FAMILIA_ROBOTO);
   txt_novo_quadro();
-  TxtLinha subInterDepois = txt_linha_familia(TXT_LEG_100,
+  TxtLinha subSfProDepois = txt_linha_familia(TXT_LEG_100,
       "Legenda normal: ação, coração e acentuação", 255, 255, 255, 255,
       TXT_FAMILIA_INTER);
-  assert(subInterAntes.tex && subInterDepois.tex);
-  assert(subInterAntes.w == subInterDepois.w && subInterAntes.h == subInterDepois.h);
+  assert(subSfProAntes.tex && subSfProDepois.tex);
+  assert(subSfProAntes.w == subSfProDepois.w && subSfProAntes.h == subSfProDepois.h);
 
-  // Preview SRT pelo player: frase idêntica em cada família da legenda, com a
-  // interface fixada em Atkinson. A última captura comprova as preferências
-  // independentes: UI Atkinson e legenda Inter.
+  // Preview SRT pelo player: a fonte da legenda continua independente do UI
+  // fixado em SF Pro Display.
   { CatItem c; memset(&c, 0, sizeof c); snprintf(c.tipo, sizeof c.tipo, "movie");
     snprintf(c.titulo, sizeof c.titulo, "Tipografia no player"); cat_definir(&c, 1); }
   player_abrir(0, NULL); player_erro_fonte(); player_limpar_erro_fonte();
@@ -192,27 +182,18 @@ int main(int argc, char **argv) {
   legenda_definir_corpo(SRT);
   const TxtFamilia legendas[] = { TXT_FAMILIA_INTER, TXT_FAMILIA_MONTSERRAT,
                                   TXT_FAMILIA_ROBOTO, TXT_FAMILIA_ATKINSON };
-  const char *ids[] = { "inter", "montserrat", "roboto", "atkinson" };
+  const char *ids[] = { "sfpro", "legacy-montserrat", "legacy-roboto", "legacy-atkinson" };
   for (int i = 0; i < 4; i++) {
     *player_leg_estilo() = (VideoLegendaEstilo){ 120, 0, 0, 3, 1, 0, 0, legendas[i] };
     player_leg_estilo_tocou(PLR_LEG_NADA);
-    snprintf(path, sizeof path, "%s-legenda-%s-ui-atkinson.bmp", saida, ids[i]);
-    captura(path);
-  }
-  // Comparação visual da família da interface, com a mesma legenda Inter.
-  *player_leg_estilo() = (VideoLegendaEstilo){ 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER };
-  const TxtFamilia interfaces[] = { TXT_FAMILIA_INTER, TXT_FAMILIA_MONTSERRAT,
-                                    TXT_FAMILIA_ROBOTO, TXT_FAMILIA_ATKINSON };
-  for (int i = 0; i < 4; i++) {
-    txt_definir_fonte_interface(interfaces[i]);
-    snprintf(path, sizeof path, "%s-interface-%s-legenda-inter.bmp", saida, ids[i]);
+    snprintf(path, sizeof path, "%s-legenda-%s-ui-sfpro.bmp", saida, ids[i]);
     captura(path);
   }
   *player_leg_estilo() = (VideoLegendaEstilo){ 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER };
-  snprintf(path, sizeof path, "%s-independencia-ui-atkinson-legenda-inter.bmp", saida);
+  snprintf(path, sizeof path, "%s-ui-sfpro-legenda-sfpro.bmp", saida);
   captura(path);
 
-  // Ausência de fonte: outro init com pacote mínimo deve desenhar em Inter sem
+  // Ausência de fonte: outro init com pacote mínimo deve desenhar em SF Pro sem
   // perder a preferência solicitada nem vazar buffers da primeira abertura.
   txt_encerrar();
   assert(txt_iniciar(incompleta, 1));

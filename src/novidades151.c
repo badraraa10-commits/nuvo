@@ -162,57 +162,27 @@ static void contornoAcao(GfxRect r, float raio, float a) {
 }
 
 static void desenhoFontes(float x, float y, float a) {
-  static const TxtFamilia F[] = {
-    TXT_FAMILIA_INTER, TXT_FAMILIA_MONTSERRAT,
-    TXT_FAMILIA_ROBOTO, TXT_FAMILIA_ATKINSON
-  };
-  const TxtFamilia interfaceAtual = txt_fonte_interface();
-  VideoLegendaEstilo *leg = player_leg_estilo();
-  TxtFamilia familiaLeg = leg && leg->familia >= 0 && leg->familia < TXT_FAMILIA_N
-                        ? (TxtFamilia)leg->familia : TXT_FAMILIA_INTER;
-  int i;
-  const int nFontes = (int)(sizeof F / sizeof *F);
-  /* Ping-pong entre as quatro linhas: nunca invade o painel de legendas. */
-  float ciclo = fmodf(relogioCena / 1.55f, (float)(2 * (nFontes - 1)));
-  float focoDemo = ciclo <= (float)(nFontes - 1)
-                 ? ciclo : (float)(2 * (nFontes - 1)) - ciclo;
-  int focoLinha = (int)focoDemo;
-  int proxLinha = focoLinha < nFontes - 1 ? focoLinha + 1 : focoLinha - 1;
-  float focoMix = anim_suave(focoDemo - (float)focoLinha);
-  for (i = 0; i < (int)(sizeof F / sizeof *F); i++) {
-    float yy = y + 22.0f + (float)i * 75.0f;
-    GfxRect r = { x + 18.0f, yy, N151_PREV_W - 36.0f, 72.0f };
-    caixa(r, 12.0f, a);
-    if (F[i] == interfaceAtual) contornoAcao(r, 12.0f, a * 0.94f);
-    { TxtLinha nome = txt_linha(TXT_CAPTION2, TXT_FAMILIAS_PT[F[i]],
-                                170, 176, 188, 255);
-      txt_desenhar_alpha(nome, r.x + 16.0f, r.y + 3.0f, a); }
-    { TxtLinha amostra = txt_linha_familia(TXT_HEADLINE,
-                              i18n("Aa  Nuvio  0123"), 241, 243, 247, 255, F[i]);
-      txt_desenhar_alpha(amostra, r.x + 16.0f, r.y + 27.0f, a); }
-  }
-  // A borda branca e o foco de demonstração que passeia entre as amostras;
-  // o anel do acento identifica separadamente a fonte realmente escolhida.
-  { GfxRect demoA = { x + 18.0f, y + 22.0f + (float)focoLinha * 75.0f,
-                      N151_PREV_W - 36.0f, 72.0f };
-    GfxRect demoB = { x + 18.0f, y + 22.0f + (float)proxLinha * 75.0f,
-                      N151_PREV_W - 36.0f, 72.0f };
-    gfx_anel(demoA, 12.0f / demoA.h, 1.5f, 0.90f, 0.92f, 0.97f,
-             0.52f * a * (1.0f - focoMix));
-    gfx_anel(demoB, 12.0f / demoB.h, 1.5f, 0.90f, 0.92f, 0.97f,
-             0.52f * a * focoMix); }
+  GfxRect r = { x + 18.0f, y + 22.0f, N151_PREV_W - 36.0f, 72.0f };
+  caixa(r, 12.0f, a);
+  contornoAcao(r, 12.0f, a * 0.94f);
+  { TxtLinha nome = txt_linha(TXT_CAPTION2, "SF Pro Display",
+                              170, 176, 188, 255);
+    TxtLinha amostra = txt_linha(TXT_HEADLINE,
+                                 i18n("Aa  Nuvio  0123"), 241, 243, 247, 255);
+    txt_desenhar_alpha(nome, r.x + 16.0f, r.y + 3.0f, a);
+    txt_desenhar_alpha(amostra, r.x + 16.0f, r.y + 27.0f, a); }
   { float sy = y + 334.0f;
     GfxRect r = { x + 18.0f, sy, N151_PREV_W - 36.0f, 176.0f };
     TxtLinha label = txt_linha(TXT_CAPTION2, i18n("Legendas"),
                                170, 176, 188, 255);
-    TxtLinha nome = txt_linha(TXT_CAPTION2, TXT_FAMILIAS_PT[familiaLeg],
+    TxtLinha nome = txt_linha(TXT_CAPTION2, "SF Pro Display Regular",
                               170, 176, 188, 255);
     caixa(r, 14.0f, a);
     txt_desenhar_alpha(label, r.x + 18.0f, r.y + 14.0f, a);
     txt_desenhar_alpha(nome, r.x + r.w - (float)nome.w - 18.0f,
                        r.y + 14.0f, a);
-    { TxtLinha amostra = txt_linha_familia(TXT_LEG_100,
-                          i18n("Aa  Nuvio  0123"), 242, 242, 244, 255, familiaLeg);
+    { TxtLinha amostra = txt_linha(TXT_LEG_100,
+                          i18n("Aa  Nuvio  0123"), 242, 242, 244, 255);
       txt_desenhar_alpha(amostra, r.x + 18.0f, r.y + 82.0f, a); }
   }
 }

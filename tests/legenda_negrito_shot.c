@@ -82,15 +82,13 @@ int main(int argc, char **argv) {
   glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &th);
   gfx_tex_esquecer(0);
 
-  // The references: Montserrat-Bold and Regular+TTF_STYLE_BOLD, same size.
-  TTF_Font *fb = TTF_OpenFont("deploy/app/fonts/Montserrat-Bold.ttf", corpo);
-  TTF_Font *fr = TTF_OpenFont("deploy/app/fonts/Montserrat-Regular.ttf", corpo);
-  assert(fb && fr);
+  // Subtitle emphasis must match the real SF Pro Semibold face, without synthesis.
+  TTF_Font *fr = TTF_OpenFont("deploy/app/fonts/SFProDisplay-Semibold.ttf", corpo);
+  assert(fr);
+  TTF_SetFontHinting(fr, TTF_HINTING_LIGHT);
   SDL_Color branco = { 255, 255, 255, 255 };
-  SDL_Surface *ref = SDL_ConvertSurfaceFormat(TTF_RenderUTF8_Blended(fb, S, branco), SDL_PIXELFORMAT_ABGR8888, 0);
-  TTF_SetFontStyle(fr, TTF_STYLE_BOLD);
-  SDL_Surface *sint = SDL_ConvertSurfaceFormat(TTF_RenderUTF8_Blended(fr, S, branco), SDL_PIXELFORMAT_ABGR8888, 0);
-  assert(ref && sint);
+  SDL_Surface *ref = SDL_ConvertSurfaceFormat(TTF_RenderUTF8_Blended(fr, S, branco), SDL_PIXELFORMAT_ABGR8888, 0);
+  assert(ref);
 
   // Drawn where the player puts a centered line, on black.
   int x0 = (LW - l.w) / 2, y0 = 900;
@@ -100,7 +98,7 @@ int main(int argc, char **argv) {
   ler();
   salvar(dir, "legenda-negrito-1080p");
 
-  // Drawn pixels vs the direct rasterization of the Bold face.
+  // Drawn pixels vs the direct rasterization of the Regular face.
   int x, y, difMax = 0; long difSoma = 0;
   for (y = 0; y < ref->h && y < l.h; y++) for (x = 0; x < ref->w && x < l.w; x++) {
     int a = ((unsigned char *)ref->pixels)[y * ref->pitch + x * 4 + 3];
@@ -113,17 +111,14 @@ int main(int argc, char **argv) {
     fprintf(stderr,
       "raster %dx%d -> tela %dx%d (quad)\n"
       "Bold real (TTF direto): %dx%d, borda parcial %.1f%%\n"
-      "Regular+TTF_STYLE_BOLD:  %dx%d, borda parcial %.1f%%\n"
-      "na tela:                 borda parcial %.1f%%, diferenca para o TTF direto max %d media %.3f\n",
+      "na tela:               borda parcial %.1f%%, diferenca para o TTF direto max %d media %.3f\n",
       tw, th, l.w, l.h,
       ref->w, ref->h, rampa((unsigned char *)ref->pixels + 3, ref->pitch, 4, ref->w, ref->h),
-      sint->w, sint->h, rampa((unsigned char *)sint->pixels + 3, sint->pitch, 4, sint->w, sint->h),
       rampa(tela, l.w, 1, l.w, l.h), difMax, (double)difSoma / (ref->w * ref->h));
     free(tela); }
 
   assert(tw == l.w && th == l.h);           // 1:1 at 1080p, no stretched texture
-  assert(tw == ref->w && th == ref->h);     // the real Bold face, not the smear
-  assert(sint->w > ref->w);                 // the smear really is wider
+  assert(tw == ref->w && th == ref->h);     // the actual Bold face
   assert(difMax <= 2);                      // no resampling between texture and screen
   printf("legenda_negrito_shot: ok\n");
   return 0;

@@ -40,6 +40,15 @@ int main(void) {
       if (m != l.w) { printf("DIVERGE est=%d '%s': medida %d, linha %d\n", estilos[e], amostras[i], m, l.w); return 1; }
       n++;
     }
+  {
+    const char *sample = "AVATAR Toffee";
+    txt_novo_quadro();
+    int natural = txt_linha(TXT_TITULO1, sample, 255, 255, 255, 255).w;
+    float legacyTracking = txt_tracking(TXT_TITULO1, sample, 255, 255, 255,
+                                        -1.0f, 0.0f, 0.0f, 4.0f);
+    assert(natural > 0 && legacyTracking == (float)natural);
+    assert(txt_glifos_largura(TXT_TITULO1, sample) == (float)natural);
+  }
   printf("larguras iguais em %d combinacoes\n", n);
 
   const char *sin = "Quando uma familia comum descobre um segredo antigo escondido no porao da casa, "
@@ -63,7 +72,7 @@ int main(void) {
   char dir[] = "/tmp/nuvio-font-render-XXXXXX", staged[512];
   assert(mkdtemp(dir)); player_dir(dir);
   const char *sampleFont = getenv("NV_TEST_FONT");
-  if (!sampleFont) sampleFont = "deploy/app/fonts/JetBrainsMonoNL-Regular.ttf";
+  if (!sampleFont) sampleFont = "deploy/app/fonts/SFProDisplay-Regular.ttf";
   snprintf(staged, sizeof staged, "%s/fontes-importadas/entrada-ab.tmp", dir);
   FILE *src = fopen(sampleFont, "rb"), *dst = fopen(staged, "wb");
   assert(src && dst);
@@ -76,6 +85,7 @@ int main(void) {
   int size, weight, expected, height;
   txt_estilo_medidas(TXT_LEG_120, &size, &weight);
   TTF_Font *face = TTF_OpenFont(legfontes_caminho(0), size); assert(face);
+  TTF_SetFontHinting(face, TTF_HINTING_LIGHT);
   assert(!TTF_SizeUTF8(face, sample, &expected, &height)); TTF_CloseFont(face);
   int builtin = txt_largura_familia(TXT_LEG_120, sample, TXT_FAMILIA_INTER);
   assert(expected > 0 && expected != builtin);

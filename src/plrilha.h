@@ -51,6 +51,10 @@ typedef struct {
   float insetEsq;           // recuo esquerdo do cabecalho do corpo (o titulo); 0 = 28
   int semSombra;            // 1 = material sem a sombra caida (Fontes)
   int tituloLeve;           // 1 = titulo delicado (PLR_TIT_*): Medium um degrau abaixo, cinza polido
+  int textoAlfa;            // alfa do texto/horario do cabecalho; 0 = padrao
+  int fundoArteCabecalho;    // 1 = compor artwork tambem sob o cabecalho de um corpo
+  int fundoArteCorpo;        // 1 = compor artwork desfocado sob todo o corpo da folha
+  int semFundoArte;          // 1 = nao compor artwork na pilula deste pedido
 } PlrIlhaPedido;
 
 // Titulo delicado (#205, "Central de controle"): #A8ADB5 no vidro escuro (~8:1).
@@ -69,6 +73,8 @@ void plrilha_velocidade(int cent);
 // O titulo aberto: com um painel de pe, vai a esquerda da linha do relogio
 // (dono, 11/10). NULL/"" = nada. Vale ate a proxima chamada.
 void plrilha_titulo(const char *t);
+// Arte estatica do titulo para a pilula do relogio; NULL limpa o fundo.
+void plrilha_fundo(const char *url);
 // 1 = ancorada a direita (Posicao do relogio), para o OSD por as marcas de
 // formato no outro canto.
 int  plrilha_direita(void);

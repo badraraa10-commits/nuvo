@@ -280,7 +280,7 @@ static const GuiaEnt GUIA_ENT[] = {
     "O logo novo ou o Clássico, e a abertura Padrão, Só esmaece ou Direto.",
     "Ajustes › Aparência › Logo e abertura", AJ_LOGO_APP, GT_NADA, GX_NADA, GV_NADA },
   { 9, "Fonte e animações", "aj_type", 0, "a-fonte",
-    "Seis fontes para os menus, de Inter a Atkinson Hyperlegible Next. A legenda tem fonte própria, escolhida no player. Animações reduzidas deixam os movimentos discretos.",
+    "SF Pro Display em todos os menus. A legenda tem fonte própria, escolhida no player. Animações reduzidas deixam os movimentos discretos.",
     "Ajustes › Aparência › Fonte da interface e Animações", AJ_FONTE_UI, GT_NADA, GX_NADA, GV_NADA },
   { 9, "Tamanho e forma dos cartazes", "aj_images", 0, "a-cartaz",
     "Largura, cantos e relevo dos cartazes nas fileiras.",

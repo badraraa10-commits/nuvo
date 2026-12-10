@@ -70,6 +70,11 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
                       const char *imdb, int temporada, int episodio,
                       const char *linhaEp, const char *sinopseEp);
 
+// Abre a ficha de Info do player sem pausar a reproducao.
+void pausao_abrir_info(int idx, const char *imdb, int temporada, int episodio,
+                       const char *linhaEp, const char *sinopseEp);
+int  pausao_info_manual(void);
+
 // 1 do quadro em que o painel aparece ate o quadro em que some por completo.
 int  pausao_visivel(void);
 

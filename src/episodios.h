@@ -4,6 +4,9 @@
 #include "vistoep.h"
 #include "gfx.h"
 void episodios_abrir(int titulo, int temporada, int episodio);
+// Up Next: somente o episodio corrente e os posteriores da temporada,
+// iniciando com o corrente focado.
+void episodios_abrir_a_seguir(int titulo, int temporada, int episodio);
 int episodios_aberto(void);
 float episodios_anim(void);   // 0..1, a entrada da folha
 void episodios_evento(const SDL_Event *e);

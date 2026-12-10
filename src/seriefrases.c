@@ -876,7 +876,7 @@ int seriefrases_selecionado(void) { return selecionado; }
 // O QUE FOI MEDIDO E RECUSADO:
 //
 //   ITALICO. Conferido no arquivo, nao suposto: deploy/app/fonts/ tem
-//     InterDisplay-Regular, -Medium e -Bold e NENHUM italico, e as familias de
+//     SFProDisplay-Light, -Regular, -Semibold e -Bold e NENHUM italico, e as familias de
 //     reserva da TV (LG_Display-Light/Regular, DroidSans) tambem nao tem. So
 //     restaria TTF_SetFontStyle(TTF_STYLE_ITALIC), que e cisalhamento — e o
 //     proprio text.c so aceita sintetico para o NEGRITO das reservas, e ja

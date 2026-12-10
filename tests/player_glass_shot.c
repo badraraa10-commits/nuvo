@@ -474,8 +474,8 @@ int main(int argc, char **argv) {
     quadros(60);
     salvar("osd-barra-foco");
   }
-  // W19: botao focado e CIMA para a barra, com ponteiro/toque ativo (a fileira
-  // fica de pe). Antes: pilula larga sem texto. Depois: icone so.
+  // Focus navigation between Audio, the progress bar and tabs; the final
+  // horizontal step focuses Subtitles.
   if (quer(argc, argv, "osd-botao-sobe")) {
     ponteiro_teste_toque(1);
     abrir(&filme); simular(3840, 1606, "", 1, 1);
@@ -489,7 +489,7 @@ int main(int argc, char **argv) {
     player_shot_foco(2, 0);
     quadros(60);
     salvar("osd-botao-desce");
-    player_shot_foco(3, 0);
+    player_shot_foco(1, 0);
     quadros(60);
     salvar("osd-botao-dir");
     ponteiro_teste_toque(0);

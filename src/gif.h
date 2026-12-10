@@ -158,6 +158,10 @@ void gif_fio_medida(const GifFio *f, int *quadros, double *ms);
 // prendia o GIF a 15 fps, abaixo do ritmo do proprio arquivo.
 GLuint gif_textura(const char *caminho, int largAlvo);
 
+// Pequenos GIFs de interface (como o indicador de abertura) podem animar
+// mesmo em aparelhos abaixo do orcamento de GIFs de conteudo.
+GLuint gif_textura_prioritaria(const char *caminho, int largAlvo);
+
 // Solta o que estiver preso ao caminho corrente. Chamar quando o foco sai.
 void gif_parar(void);
 

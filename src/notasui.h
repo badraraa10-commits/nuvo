@@ -28,6 +28,8 @@ void  notasui_planejar(NotasPlano *p, const int cru[EX_NFONTES], float disp,
 float notasui_desenhar_linha(const NotasPlano *p, float x, float yc, float a);
 // 1 = o Trakt vai pelo logotipo (check vermelho) e o Metacritic pelo logo (vale ate desligar).
 void notasui_modo_icone(int ligado);
+// Escala temporariamente a geometria da linha de notas (1.0 restaura o normal).
+void  notasui_escala_linha(float escala);
 // O mesmo com outro vao entre as notas (o painel de pausa respira mais).
 float notasui_desenhar_linha_vao(const NotasPlano *p, float x, float yc, float vao, float a);
 // Largura do plano com esse vao.

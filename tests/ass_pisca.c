@@ -36,7 +36,7 @@ static void ok(int c, const char *o) { printf("%s %s\n", c ? "ok   " : "FALHA", 
 
 #define CAB "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n" \
   "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" \
-  "Style: Default,Inter Display,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n" \
+  "Style: Default,SF Pro Display,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n" \
   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 // Duas falas coladas (como fansub faz): 1,000-3,000 e 3,000-6,000.
 static const char *DOC1 = CAB
@@ -59,13 +59,13 @@ static char *ler(const char *c, size_t *n) {
 static void quadro(void) { usleep(16667); }
 
 int main(void) {
-  size_t tf; char *fonte = ler("deploy/app/fonts/InterDisplay-Regular.ttf", &tf);
+  size_t tf; char *fonte = ler("deploy/app/fonts/SFProDisplay-Regular.ttf", &tf);
   double t; int vazios = 0, comTexto = 0, primeiro = -1, k, n;
   unsigned g = 7;
   long quadros = 0;
   if (!fonte) { printf("fonte ausente\n"); return 2; }
   assrender_geracao(g); assrender_limpar_fontes();
-  assrender_adicionar_fonte("InterDisplay-Regular.ttf", fonte, tf);
+  assrender_adicionar_fonte("SFProDisplay-Regular.ttf", fonte, tf);
   ok(assrender_carregar(DOC1, strlen(DOC1), g) == 1, "documento carregado");
 
   printf("[1] relogio aos degraus de 200-247 ms, 60 Hz, de 0,8 s a 5,8 s\n");

@@ -42,12 +42,13 @@ static char *ler(const char *c, size_t *n) {
 static const char *DOC =
   "[Script Info]\nScriptType: v4.00+\nPlayResX: 640\nPlayResY: 360\n\n"
   "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-  "Style: Default,Inter Display,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n"
+  "Style: Default,SF Pro Display,28,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n"
   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
   "Dialogue: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,Fala que precisa aparecer\n";
 
-static const char *NOMES[3] = { "InterDisplay-Regular.ttf", "InterDisplay-Bold.ttf", "InterDisplay-Medium.ttf" };
-static char *fonte[3]; static size_t tamFonte[3];
+static const char *NOMES[4] = { "SFProDisplay-Regular.ttf", "SFProDisplay-Semibold.ttf",
+                                "SFProDisplay-Bold.ttf", "SFProDisplay-Light.ttf" };
+static char *fonte[4]; static size_t tamFonte[4];
 static unsigned g;
 
 // O que mkvass.c:entregarCorpoSeAtual faz a cada lote: limpa, anexa, carrega.
@@ -55,7 +56,7 @@ static int entrega(int nFontes) {
   int i;
   assrender_geracao(++g);
   assrender_limpar_fontes();
-  for (i = 0; i < nFontes; i++) assrender_adicionar_fonte(NOMES[i % 3], fonte[i % 3], tamFonte[i % 3]);
+  for (i = 0; i < nFontes; i++) assrender_adicionar_fonte(NOMES[i % 4], fonte[i % 4], tamFonte[i % 4]);
   assrender_limpar();
   if (!assrender_carregar(DOC, strlen(DOC), g)) return -2;
   return assrender_quadro_cpu(1.0);
@@ -63,7 +64,7 @@ static int entrega(int nFontes) {
 
 int main(void) {
   int i, n;
-  for (i = 0; i < 3; i++) {
+  for (i = 0; i < 4; i++) {
     char c[256]; snprintf(c, sizeof c, "deploy/app/fonts/%s", NOMES[i]);
     fonte[i] = ler(c, &tamFonte[i]);
     if (!fonte[i]) { printf("fonte ausente: %s\n", c); return 2; }

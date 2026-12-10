@@ -36,7 +36,16 @@ static int existe(const char *d, const char *n) {
 }
 int main(int argc, char **argv) {
   assert(argc == 3); const char *d = argv[1]; char p[1024];
-  if (!strcmp(argv[2], "atualizacao")) {
+  if (!strcmp(argv[2], "fsync-diretorio")) {
+    assert(fsyncDiretorioNaoSuportado(EINVAL));
+#ifdef ENOTSUP
+    assert(fsyncDiretorioNaoSuportado(ENOTSUP));
+#endif
+#ifdef EOPNOTSUPP
+    assert(fsyncDiretorioNaoSuportado(EOPNOTSUPP));
+#endif
+    assert(!fsyncDiretorioNaoSuportado(EIO));
+  } else if (!strcmp(argv[2], "atualizacao")) {
     snprintf(p,sizeof p,"%s/atualizacao",d); assert(mkdir(p,0700)==0);
     arquivo(p,"libnuvio-1.so",1,1); arquivo(p,"libnuvio-2.so",1,2);
     arquivo(p,"libnuvio-3.so",1,3); arquivo(p,"libnuvio-4.so",1,0);
@@ -87,7 +96,7 @@ int main(int argc, char **argv) {
 #ifdef NV_TPK
   } else if (!strcmp(argv[2], "sandbox")) {
     snprintf(p,sizeof p,"%s/apps_rw",d); assert(mkdir(p,0700)==0);
-    char raiz[1200],dados[1200]; snprintf(raiz,sizeof raiz,"%s/pkg",p); assert(mkdir(raiz,0700)==0);
+    char raiz[1200],dados[1205]; snprintf(raiz,sizeof raiz,"%s/pkg",p); assert(mkdir(raiz,0700)==0);
     snprintf(dados,sizeof dados,"%s/data",raiz); assert(mkdir(dados,0700)==0);
     arquivo(dados,"perfil.txt",1<<20,1); arquivo(raiz,"cache-player",2<<20,1);
     FILE *f=tmpfile(); assert(f); espacoRelatar(f,dados,NULL,123); rewind(f);

@@ -20,8 +20,8 @@ int main(void) {
   assWorkerCriado = 1;
   assLib = ass_library_init(); assert(assLib);
   size_t n;
-  char *font = ler("deploy/app/fonts/NotoNaskhArabic-Regular.ttf", &n); assert(font);
-  ass_add_font(assLib, "NotoNaskhArabic-Regular.ttf", font, n); free(font);
+  char *font = ler("deploy/app/fonts/NuvioNaskhFallback-Regular.ttf", &n); assert(font);
+  ass_add_font(assLib, "NuvioNaskhFallback-Regular.ttf", font, n); free(font);
   assRenderer = ass_renderer_init(assLib); assert(assRenderer);
   ass_set_frame_size(assRenderer, 1920, 1080);
   ass_set_fonts(assRenderer, NULL, "Noto Naskh Arabic", ASS_FONTPROVIDER_NONE, NULL, 1);

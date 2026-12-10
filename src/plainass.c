@@ -92,7 +92,7 @@ static void append(char *dst, size_t *n, const char *s, size_t len) {
   *n += len;
 }
 
-int plainass_arabic_bold;   /* set by assrender when NotoNaskhArabic-Bold is loaded */
+int plainass_arabic_bold;   /* legacy ABI; emphasis is intentionally ignored */
 static size_t escape_text(char *dst, const char *src) {
   size_t n = 0; int arabicFont = 0, lineStart = 1;
   const char *dialogueMarker = NULL;
@@ -130,10 +130,8 @@ static size_t escape_text(char *dst, const char *src) {
      * The SDK disables system font providers, so select the face explicitly.
      * Whole-event layout still shapes/BiDi-processes across these tags. */
     if (!control && arabic != arabicFont) {
-      const char *tag = arabic ? (plainass_arabic_bold ? "{\\fnNoto Naskh Arabic\\b1\\fscx150\\fscy150}"
-                                                       : "{\\fnNoto Naskh Arabic\\fscx150\\fscy150}")
-                               : (plainass_arabic_bold ? "{\\fn\\b\\fscx100\\fscy100}"
-                                                       : "{\\fn\\fscx100\\fscy100}");
+      const char *tag = arabic ? "{\\fnNoto Naskh Arabic\\fscx150\\fscy150}"
+                               : "{\\fn\\fscx100\\fscy100}";
       append(dst, &n, tag, strlen(tag)); arabicFont = arabic;
     }
     if (cp == '\r') { src++; continue; }
@@ -145,8 +143,7 @@ static size_t escape_text(char *dst, const char *src) {
     src += len;
   }
   if (arabicFont) {
-    const char *reset = plainass_arabic_bold ? "{\\fn\\b\\fscx100\\fscy100}" : "{\\fn\\fscx100\\fscy100}";
-    append(dst, &n, reset, strlen(reset));
+    append(dst, &n, "{\\fn\\fscx100\\fscy100}", strlen("{\\fn\\fscx100\\fscy100}"));
   }
   return n;
 }
@@ -166,7 +163,7 @@ char *plainass_document(const LegendaCue *cues, int count) {
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
     /* Encoding -1 opts into libass paragraph direction detection and
      * whole-event layout across the font overrides in mixed text. */
-    "Style: Default,Inter Display,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,130,130,80,-1\n"
+    "Style: Default,SF Pro Display,48,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,130,130,80,-1\n"
     "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
   size_t cap = sizeof header; int rtl = 0, i; char *doc, *out;
   if (!cues || count <= 0 || count > 8000) return NULL;

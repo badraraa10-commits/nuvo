@@ -9,6 +9,9 @@
 #include "dts/dts_pipeline.h"
 #endif
 #include <SDL2/SDL.h>
+#ifdef NV_ANDROID
+#include <SDL2/SDL_system.h>
+#endif
 #include "tpkteclas.h"
 #include "central.h"
 #include "sdlcompat.h"
@@ -1005,17 +1008,36 @@ int main(int argc, char **argv) {
   // O SAM lanca o app passando o JSON de launch como argv[1], entao so tratamos
   // argv[1] como caminho quando NAO for JSON.
   char dirBuf[512];
-  const char *dirArte = NULL;
-  if (argc > 1 && argv[1][0] != '{') dirArte = argv[1];
 #ifdef NV_ANDROID
-  // Sem argv util no Android: o NuvioActivity exporta NUVIO_ARTE antes do SDL.
-  if (!dirArte && getenv("NUVIO_ARTE") && getenv("NUVIO_ARTE")[0]) dirArte = getenv("NUVIO_ARTE");
+  char androidArteBuf[512];
 #endif
+  const char *dirArte = NULL;
+#ifdef NV_ANDROID
+  // Resolve the extracted resources through SDL's Activity context instead of
+  // relying on the environment handoff from Kotlin.
+  const char *androidStorage = SDL_AndroidGetInternalStoragePath();
+  if (androidStorage && androidStorage[0]) {
+    int n = snprintf(androidArteBuf, sizeof androidArteBuf, "%s/res/art", androidStorage);
+    struct stat st;
+    if (n > 0 && n < (int)sizeof androidArteBuf &&
+        stat(androidArteBuf, &st) == 0 && S_ISDIR(st.st_mode)) {
+      dirArte = androidArteBuf;
+    } else {
+      SDL_Log("Android resource directory unavailable: %s", androidArteBuf);
+    }
+  }
+  if (!dirArte && getenv("NUVIO_ARTE") && getenv("NUVIO_ARTE")[0])
+    dirArte = getenv("NUVIO_ARTE");
+#endif
+  if (!dirArte && argc > 1 && argv[1][0] != '{') dirArte = argv[1];
   if (!dirArte) {
     char *base = SDL_GetBasePath();
     if (base) { snprintf(dirBuf, sizeof dirBuf, "%sart", base); SDL_free(base); dirArte = dirBuf; }
     else dirArte = "/tmp/art";
   }
+#ifdef NV_ANDROID
+  SDL_Log("resource path: dirArte=%s", dirArte);
+#endif
 
   // O compositor do webOS engole o BACK e abre a barra de apps — a menos que a
   // surface declare que o app quer a tecla. Quem faz essa declaracao e o
@@ -1162,6 +1184,7 @@ int main(int argc, char **argv) {
   // na de DADOS — e so a de dados sobrevive a TV matando o processo (issue
   // #42, "Settings are not getting saved").
   player_dir(dados_dir()[0] ? dados_dir() : dirArte);
+  player_recursos_dir(dirArte);
 
   // 4K SO ONDE A TV DEIXA, E SO SE PEDIREM.
   //
@@ -2186,7 +2209,7 @@ int main(int argc, char **argv) {
     // desenho deste quadro so le o resultado (ajustes_acento, NV_COR_FUNDO_*).
     // PROTECAO DE OLED: "parado" = nenhuma tecla E nenhum video tocando de
     // verdade (pausado conta como parado).
-    esmaecer_escolha(ajustes_esmaecer());
+    esmaecer_escolha(player_aberto() ? 0 : ajustes_esmaecer());
     // Com o player aberto (filme pausado) fica so o escurecer de antes: a
     // vitrine pediria texturas de tela cheia com o decodificador ocupado.
     esmaecer_estilo(player_aberto() ? ESM_ESTILO_ESCURECER : ajustes_descanso_estilo());

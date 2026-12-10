@@ -58,7 +58,7 @@ static pthread_mutex_t tokTrava = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  tokCond  = PTHREAD_COND_INITIALIZER;
 static int      renovando;        // um fio esta no meio da renovacao
 static unsigned rodada;           // +1 a cada renovacao terminada
-static int      rodadaRes;        // resultado da ultima rodada (1/0/-1)
+static int      rodadaRes;        // 1=ok, 0=recusado, -1=rede, -2=disco, -3=resposta
 static int      rodadaSt;         // HTTP da ultima rodada
 
 #define TOKMAX 3000
@@ -247,14 +247,19 @@ static void erroServidor(int st) {
 // ---------------------------------------------------------------- disco
 
 // tokTrava presa (ordem tokTrava -> dadosTrava).
-static void gravarSessao(void) {
+static int gravarSessao(const char *a, const char *r, int ehAnonima) {
   char buf[6400];
-  snprintf(buf, sizeof buf, "%s\n%s\n%d\n", acesso, renovar, anonima ? 1 : 0);
-  dados_gravar(ARQ_SESSAO, buf);
+  snprintf(buf, sizeof buf, "%s\n%s\n%d\n", a, r, ehAnonima ? 1 : 0);
+  if (!dados_gravar(ARQ_SESSAO, buf)) {
+    printf("[sessao] falha ao persistir credenciais (dados_gravar=0)\n");
+    return 0;
+  }
+  printf("[sessao] credenciais persistidas\n");
   // Login novo ou token renovado: sem isto no IndexedDB a proxima abertura
   // nao acha a sessao (ou acha a anterior). Nao espera a vez da descarga —
   // ver dados_sincronizar_logo.
   dados_sincronizar_logo();
+  return 1;
 }
 
 // tokTrava presa.
@@ -292,25 +297,48 @@ static int extrairTokens(const char *corpo, char *a, char *r /* TOKMAX cada */) 
 }
 
 // tokTrava presa.
-static void gravarTokensL(const char *a, const char *r, int ehAnonima) {
+static int gravarTokensL(const char *a, const char *r, int ehAnonima) {
   // ATOMICO (#223): o que ja estava (sessao anterior, anonima) so e trocado
   // quando a resposta nova esta inteira; resposta torta nao deixa meia sessao.
-  // E sob tokTrava (#203): nenhum leitor ve metade do JWT.
+  // Persiste primeiro: uma falha de disco nao pode virar login so em memoria
+  // nem substituir os tokens usados pelos leitores desta execucao.
+  if (!gravarSessao(a, r, ehAnonima)) return 0;
   snprintf(acesso, sizeof acesso, "%s", a);
   snprintf(renovar, sizeof renovar, "%s", r);
   anonima = ehAnonima ? 1 : 0;
   lerJwt(acesso);
-  gravarSessao();
+  return 1;
+}
+
+typedef enum {
+  TOKENS_INVALIDOS = 0,
+  TOKENS_PERSISTENCIA_FALHOU = -1,
+  TOKENS_GUARDADOS = 1
+} TokensResultado;
+
+static void erroTokens(char *dst, unsigned tam, TokensResultado resultado, int st) {
+  const char *base = i18n("Não foi possível agora. Tente novamente.");
+  char detalhe[96];
+  if (resultado == TOKENS_INVALIDOS)
+    snprintf(dst, tam, "[AUTH_RESPONSE_INVALID HTTP %d] %s", st, base);
+  else {
+    dados_erro_sessao_gravacao(detalhe, sizeof detalhe);
+    snprintf(dst, tam, "[SESSION_SAVE_FAILED]%s%s %s",
+             detalhe[0] ? " " : "", detalhe, base);
+  }
 }
 
 static int guardarTokens(const char *corpo, int ehAnonima) {
   char a[TOKMAX], r[TOKMAX];
   a[0] = r[0] = 0;
-  if (!extrairTokens(corpo, a, r)) return 0;
+  if (!extrairTokens(corpo, a, r)) {
+    printf("[sessao] resposta HTTP bem-sucedida sem access_token JWT valido\n");
+    return TOKENS_INVALIDOS;
+  }
   pthread_mutex_lock(&tokTrava);
-  gravarTokensL(a, r, ehAnonima);
+  int ok = gravarTokensL(a, r, ehAnonima);
   pthread_mutex_unlock(&tokTrava);
-  return 1;
+  return ok ? TOKENS_GUARDADOS : TOKENS_PERSISTENCIA_FALHOU;
 }
 
 // Copia do token atual para um buffer do chamador (para ir na rede sem trava).
@@ -329,21 +357,32 @@ static int sessaoAnonima(void) {
   // isso nos relatorios dele.
   resp = loginPost("anonymous-signup", "/auth/v1/signup",
                     "{\"data\":{\"tv_client\":\"webos\"}}", NULL, &st);
-  if (resp && st >= 200 && st < 300 && guardarTokens(resp, 1)) { free(resp); return 1; }
+  if (resp && st >= 200 && st < 300) {
+    TokensResultado ok = (TokensResultado)guardarTokens(resp, 1);
+    free(resp);
+    if (ok == TOKENS_GUARDADOS) return 1;
+    printf("[sessao] sessao anonima HTTP %d nao foi aceita (%s)\n", st,
+           ok == TOKENS_INVALIDOS ? "resposta invalida" : "falha ao persistir");
+    erroTokens(erro, sizeof erro, ok, st);
+    return 0;
+  }
   free(resp);
   // A transport/server failure cannot be fixed by changing the grant. Only
   // an HTTP rejection of signup justifies the legacy anonymous-grant fallback.
-  if (falhaServidor(st) || (st >= 200 && st < 300)) {
+  if (falhaServidor(st)) {
     erroServidor(st);
-    if (st >= 200 && st < 300) {
-      snprintf(erro, sizeof erro, "HTTP %d [response]", st);
-      printf("[login] stage=anonymous-response class=response http=%d curl=0 utc=%lld\n",
-             st, (long long)time(NULL));
-    }
     return 0;
   }
   resp = loginPost("anonymous-grant", "/auth/v1/token?grant_type=anonymous", "{}", NULL, &st);
-  if (resp && st >= 200 && st < 300 && guardarTokens(resp, 1)) { free(resp); return 1; }
+  if (resp && st >= 200 && st < 300) {
+    TokensResultado ok = (TokensResultado)guardarTokens(resp, 1);
+    free(resp);
+    if (ok == TOKENS_GUARDADOS) return 1;
+    printf("[sessao] sessao anonima HTTP %d nao foi aceita (%s)\n", st,
+           ok == TOKENS_INVALIDOS ? "resposta invalida" : "falha ao persistir");
+    erroTokens(erro, sizeof erro, ok, st);
+    return 0;
+  }
   printf("[sessao] sessao anonima: HTTP %d class=%s\n", st, loginClasse(st));
   if (falhaServidor(st)) erroServidor(st);
   else snprintf(erro, sizeof erro, "sessao anonima recusada (HTTP %d)", st);
@@ -371,7 +410,7 @@ static int renovarToken(const char *visto, long folga, int *stOut) {
   Jsw w;
   char *resp;
   char r[TOKMAX], a2[TOKMAX], r2[TOKMAX];
-  int st = 0, ok, ehAnon;
+  int st = 0, ok, respostaOk, ehAnon;
   *stOut = 0;
   pthread_mutex_lock(&tokTrava);
   for (;;) {
@@ -406,7 +445,8 @@ static int renovarToken(const char *visto, long folga, int *stOut) {
   resp = nuvem_post("/auth/v1/token?grant_type=refresh_token",
                     jsw_texto_final(&w), NULL, &st);
   jsw_livre(&w);
-  ok = (resp && st >= 200 && st < 300 && extrairTokens(resp, a2, r2));
+  respostaOk = resp && st >= 200 && st < 300;
+  ok = respostaOk && extrairTokens(resp, a2, r2);
   free(resp);
 
   pthread_mutex_lock(&tokTrava);
@@ -416,8 +456,9 @@ static int renovarToken(const char *visto, long folga, int *stOut) {
   if (strcmp(renovar, r)) {
     rodadaRes = 1;   // quem esperava reavalia contra a sessao nova
   } else if (ok) {
-    gravarTokensL(a2, r2, ehAnon);
-    rodadaRes = 1;
+    rodadaRes = gravarTokensL(a2, r2, ehAnon) ? 1 : -2;
+  } else if (respostaOk) {
+    rodadaRes = -3;
   } else if (falhaServidor(st)) {
     rodadaRes = -1;
   } else {
@@ -442,14 +483,19 @@ static int renovarToken(const char *visto, long folga, int *stOut) {
   pthread_mutex_unlock(&tokTrava);
   apagar(r, sizeof r);
   *stOut = st;
-  if (ok < 0) {
+  if (ok == -1 || ok == -3) {
     // O SERVIDOR CAIU, O TOKEN NAO (#215). Ate aqui qualquer falha da
     // renovacao apagava a sessao do disco: com o servidor da conta em 504 por
     // horas, cada TV cujo token vencesse nesse intervalo saia da conta sozinha
     // — e nao conseguia entrar de novo, porque o login fala com o mesmo
     // servidor. So uma RECUSA (4xx) encerra a sessao.
-    printf("[sessao] renovacao sem resposta do servidor (HTTP %d): sessao mantida\n", st);
+    if (ok == -3)
+      printf("[sessao] refresh HTTP %d com resposta invalida: sessao anterior mantida\n", st);
+    else
+      printf("[sessao] renovacao sem resposta do servidor (HTTP %d): sessao mantida\n", st);
     nuvem_falhou();
+  } else if (ok == -2) {
+    printf("[sessao] renovacao recebida, mas nao persistida; sessao anterior mantida\n");
   }
   return ok;
 }
@@ -650,10 +696,18 @@ static void *fioPoll(void *u) {
     resp = loginPost("exchange", "/functions/v1/tv-logins-exchange", jsw_texto_final(&w),
                       tok, &st);
     jsw_livre(&w);
-    if (resp && st >= 200 && st < 300 && guardarTokens(resp, 0)) {
-      estado = SES_LOGADO;
-      codigo[0] = 0;
-      printf("[sessao] logado como %s\n", sub[0] ? sub : "(sem sub)");
+    if (resp && st >= 200 && st < 300) {
+      TokensResultado resultado = (TokensResultado)guardarTokens(resp, 0);
+      if (resultado == TOKENS_GUARDADOS) {
+        estado = SES_LOGADO;
+        codigo[0] = 0;
+        printf("[sessao] login concluido; credenciais guardadas\n");
+      } else {
+        printf("[sessao] login HTTP %d nao foi aceito (%s)\n", st,
+               resultado == TOKENS_INVALIDOS ? "resposta invalida" : "falha ao persistir");
+        erroTokens(erro, sizeof erro, resultado, st);
+        estado = SES_ERRO;
+      }
     } else if (falhaServidor(st)) {
       // AUTORIZADO, mas o servidor nao respondeu a troca: o codigo continua
       // valendo, entao a TV continua esperando e a proxima volta do poll tenta
@@ -725,11 +779,19 @@ static void *fioEmail(void *u) {
   { char *t = (char *)jsw_texto_final(&w); if (t) apagar(t, strlen(t)); }
   jsw_livre(&w);
   apagar(emailPend, sizeof emailPend);
-  if (resp && st >= 200 && st < 300 && guardarTokens(resp, 0)) {
-    erroEmail[0] = 0;
-    codigo[0] = 0;
-    estado = SES_LOGADO;
-    printf("[sessao] logado por e-mail como %s\n", sub[0] ? sub : "(sem sub)");
+  if (resp && st >= 200 && st < 300) {
+    TokensResultado resultado = (TokensResultado)guardarTokens(resp, 0);
+    if (resultado == TOKENS_GUARDADOS) {
+      erroEmail[0] = 0;
+      codigo[0] = 0;
+      estado = SES_LOGADO;
+      printf("[sessao] login por e-mail concluido; credenciais guardadas\n");
+    } else {
+      printf("[sessao] login por e-mail HTTP %d nao foi aceito (%s)\n", st,
+             resultado == TOKENS_INVALIDOS ? "resposta invalida" : "falha ao persistir");
+      erroTokens(erroEmail, sizeof erroEmail, resultado, st);
+      estado = SES_DESLOGADO;
+    }
   } else {
     // So o status vai para o log: o corpo de erro do GoTrue repete o e-mail
     // em algumas versoes ("User with email x not found").
@@ -784,7 +846,10 @@ static void soltar(void *(*rotina)(void *)) {
 void sessao_iniciar(void) {
   char *buf = dados_ler(ARQ_SESSAO);
   char *l1, *l2, *l3;
-  if (!buf) return;
+  if (!buf) {
+    printf("[sessao] arquivo de sessao ausente ao iniciar\n");
+    return;
+  }
   l1 = buf;
   l2 = strchr(l1, '\n');
   if (l2) { *l2++ = 0; l3 = strchr(l2, '\n'); if (l3) *l3++ = 0; } else l3 = NULL;
@@ -808,7 +873,7 @@ void sessao_iniciar(void) {
   // login e depois falhar em todo sync com 401 sem explicar nada.
   if (acesso[0] && !anonima) {
     estado = SES_LOGADO;
-    printf("[sessao] sessao restaurada (%s)\n", sub[0] ? sub : "sem sub");
+    printf("[sessao] sessao restaurada\n");
   }
 }
 

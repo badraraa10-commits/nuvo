@@ -19,7 +19,7 @@ def main():
     if len(sys.argv) != 3:
         raise SystemExit(__doc__)
     for source, weight in zip(sys.argv[1:], ("Regular", "Bold")):
-        target = FONTES / ("NotoSansArabic-%s-Subset.ttf" % weight)
+        target = FONTES / ("NuvioArabicSansFallback-%s-Subset.ttf" % weight)
         subprocess.check_call([
             sys.executable, "-m", "fontTools.subset", source,
             "--unicodes=%s" % FAIXAS, "--output-file=%s" % target,

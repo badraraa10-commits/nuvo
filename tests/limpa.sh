@@ -2,7 +2,7 @@
 export TMPDIR="${TMPDIR:-/tmp}"
 TMPDIR="${TMPDIR%/}"
 # #144: texto de addon (emoji, bandeiras, versalete, matematicas...) sai so com
-# glifos da Inter embarcada. Ver tests/limpa.c.
+# glifos da SF Pro embarcada. Ver tests/limpa.c.
 #   bash tests/limpa.sh
 set -eu
 cd "$(dirname "$0")/.."

@@ -8,7 +8,7 @@ trap 'rm -rf "$dir"' EXIT
 rc=0
 for alvo in NV_WEBOS NV_TPK NV_ANDROID; do
   cc -std=gnu11 -Wall -Wextra -Werror -D"$alvo" -Isrc tests/armazenamento.c -pthread -o "$dir/test"
-  for caso in atualizacao sidecars totais logs caches sessao; do
+  for caso in fsync-diretorio atualizacao sidecars totais logs caches sessao; do
     mkdir "$dir/$alvo-$caso"
     "$dir/test" "$dir/$alvo-$caso" "$caso" || rc=1
   done

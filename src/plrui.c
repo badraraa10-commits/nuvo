@@ -101,9 +101,16 @@ void plrui_material_video(GfxRect r, float raioPx, float a) {
 // hole): nothing to sample, so glass off is the same see-through tint glass on
 // uses there (gfx_vidro: 0.30 + 0.45 t), never the opaque #15161A, plus a rim.
 void plrui_disco_osd(GfxRect r, float a) {
-  if (ajustes_vidro()) { gfx_vidro_material(r, 0.5f, 0.52f, a); return; }
-  gfx_cor(r, 0.5f, 0.082f, 0.086f, 0.102f, (0.30f + 0.45f * ajustes_vidro_opacidade()) * a);
-  gfx_anel(r, 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, 0.14f * a);
+  if (r.w <= 0.0f || r.h <= 0.0f || a <= 0.002f) return;
+  gfx_cor(r, 0.5f, 31.0f / 255.0f, 32.0f / 255.0f, 33.0f / 255.0f, 0.30f * a);
+  gfx_vidro_borda_osd(r, 0.5f, a);
+}
+
+void plrui_disco_osd_hover(GfxRect r, float a, int hover) {
+  if (a <= 0.002f) return;
+  if (hover) gfx_cor(r, 0.5f, 1, 1, 1, a);
+  else gfx_cor(r, 0.5f, 31.0f / 255.0f, 32.0f / 255.0f, 33.0f / 255.0f, 0.30f * a);
+  gfx_vidro_borda_osd(r, 0.5f, a);
 }
 
 int plrui_tinta(void) { return ajustes_tinta_foco(); }
@@ -206,8 +213,9 @@ float plrui_dicas_video(const char *const *teclas, const char *const *rotulos, i
 // A PILULA DE FOCO ENTRE OS CHIPS, na posicao fracionaria `sel`: desliza de
 // chip em chip em vez de acender no lugar. Pura (sem desenho), com teste em
 // tests/animacoes205.c; `sel` < 0 = nada selecionado/focado.
-static GfxRect segPilulaRect(const float *w, int n, float sel, float x, float y) {
-  float xs[8], xx = x + SEG_PAD;
+static GfxRect segPilulaRect(const float *w, int n, float sel, float x, float y, float escala) {
+  float xs[8], xx = x + SEG_PAD * escala;
+  float vao = SEG_VAO * escala, pad = SEG_PAD * escala, ih = SEG_IH * escala;
   int i, lo, hi;
   float t;
   if (n <= 0 || sel < 0.0f) return (GfxRect){ 0, 0, 0, 0 };
@@ -215,16 +223,19 @@ static GfxRect segPilulaRect(const float *w, int n, float sel, float x, float y)
   lo = (int)floorf(sel); hi = lo + 1;
   t = sel - (float)lo;
   if (hi > n - 1) { hi = n - 1; lo = n - 1; t = 0.0f; }
-  for (i = 0; i < n; i++) { xs[i] = xx; xx += w[i] + SEG_VAO; }
-  { GfxRect r = { anim_mistura(xs[lo], xs[hi], t), y + SEG_PAD,
-                  anim_mistura(w[lo], w[hi], t), SEG_IH };
+  for (i = 0; i < n; i++) { xs[i] = xx; xx += w[i] + vao; }
+  { GfxRect r = { anim_mistura(xs[lo], xs[hi], t), y + pad,
+                  anim_mistura(w[lo], w[hi], t), ih };
     return r; }
 }
-float plrui_seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
-                float x, float y, float a) {
-  float w[8], tot = SEG_PAD * 2.0f, xx;
+float plrui_seg_escala(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
+                       float x, float y, float a, TxtEstilo estilo, float escala) {
+  float pad = SEG_PAD * escala, vao = SEG_VAO * escala, ih = SEG_IH * escala;
+  float w[8], tot = pad * 2.0f, xx;
   TxtLinha t[8], c[8];
   int i, vid = ajustes_vidro(), tinta = plrui_tinta();
+  if (escala <= 0.0f) escala = 1.0f;
+  pad = SEG_PAD * escala; vao = SEG_VAO * escala; ih = SEG_IH * escala;
   // `sel` e `ed` podem ser FRACIONARIOS: quem chama anima (mola) e a pilula
   // desliza/esmaece entre os chips em vez de saltar. Inteiros cravados
   // continuam desenhando exatamente como antes.
@@ -234,25 +245,25 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
   for (i = 0; i < n; i++) {
     int s = i == selI, f = s && fEd > 0.5f;
     int cor = f ? tinta : 243;
-    t[i] = txt_linha(TXT_ILHA_SEG, rotulos[i], cor, cor, cor, f || s ? 255 : 140);
+    t[i] = txt_linha(estilo, rotulos[i], cor, cor, cor, f || s ? 255 : 140);
     memset(&c[i], 0, sizeof c[i]);
-    w[i] = (float)t[i].w + 40.0f;
+    w[i] = (float)t[i].w + 40.0f * escala;
     if (contagem && contagem[i] >= 0) {
       char b[16];
       int cc = f ? tinta : 243;
       snprintf(b, sizeof b, "%d", contagem[i]);
       c[i] = txt_linha(TXT_ILHA_NUM, b, cc, cc, cc, f ? 150 : 89);
-      w[i] += 9.0f + (float)c[i].w;
+      w[i] += 9.0f * escala + (float)c[i].w;
     }
-    tot += w[i] + (i ? SEG_VAO : 0.0f);
+    tot += w[i] + (i ? vao : 0.0f);
   }
   if (x < 0.0f) return tot;
-  { GfxRect tr = { x, y, tot, SEG_IH + SEG_PAD * 2.0f };
+  { GfxRect tr = { x, y, tot, ih + pad * 2.0f };
     if (vid) gfx_vidro_folha(tr, 0.5f, a);
     else gfx_cor(tr, 0.5f, 0.114f, 0.118f, 0.137f, a); }
   xx = x + SEG_PAD;
   for (i = 0; i < n; i++) {
-    GfxRect ir = { xx, y + SEG_PAD, w[i], SEG_IH };
+    GfxRect ir = { xx, y + pad, w[i], ih };
     // A pilula de foco desliza entre os chips (posicao fracionaria) e esmaece
     // ao entrar/sair do segmentado; o realce de SELECAO fica no chip inteiro.
     if (i == selI) {
@@ -264,49 +275,75 @@ float plrui_seg(const char *const *rotulos, const int *contagem, int n, float se
         else gfx_cor(ir, 0.5f, 0.204f, 0.212f, 0.243f, (1.0f - fEd) * a);
       }
     }
-    xx += w[i] + SEG_VAO;
+    xx += w[i] + vao;
   }
   // Pilula antes do texto: o acento nao pode cobrir os rotulos durante a mola.
   if (fEd > 0.005f && selI >= 0)
-    plrui_pilula_foco(segPilulaRect(w, n, pos, x, y), a * fEd);
-  xx = x + SEG_PAD;
+    plrui_pilula_foco(segPilulaRect(w, n, pos, x, y, escala), a * fEd);
+  xx = x + pad;
   for (i = 0; i < n; i++) {
-    float yb = y + SEG_PAD + (SEG_IH - (float)t[i].h) * 0.5f;
-    txt_desenhar_alpha(t[i], xx + 20.0f, yb, a);
-    if (c[i].w) txt_desenhar_alpha(c[i], xx + 20.0f + (float)t[i].w + 9.0f,
+    float yb = y + pad + (ih - (float)t[i].h) * 0.5f;
+    txt_desenhar_alpha(t[i], xx + 20.0f * escala, yb, a);
+    if (c[i].w) txt_desenhar_alpha(c[i], xx + 20.0f * escala + (float)t[i].w + 9.0f * escala,
                                    yb + (float)t[i].h - (float)c[i].h - 1.0f, a);
-    xx += w[i] + SEG_VAO;
+    xx += w[i] + vao;
   }
   return tot;
+}
+float plrui_seg(const char *const *rotulos, const int *contagem, int n, float sel, float ed,
+                float x, float y, float a) {
+  return plrui_seg_escala(rotulos, contagem, n, sel, ed, x, y, a, TXT_ILHA_SEG, 1.0f);
+}
+
+static void barra(float x, float y, float w, float frac, float buf, int foco,
+                  const float *caps, int nCaps, float a, float h, int osd) {
+  float ar, ag, ab, yy, hover = osd && foco ? 0.08f : 0.0f;
+  int i;
+  if (a <= 0.002f) return;
+  yy = osd ? y - h * 0.5f : y - (h - 7.2f) * 0.5f;
+  if (frac < 0.0f) frac = 0.0f;
+  if (frac > 1.0f) frac = 1.0f;
+  ajustes_acento(&ar, &ag, &ab);
+  if (osd) gfx_cor((GfxRect){ x, yy, w, h }, 0.5f, 1, 1, 1, 0.45f * a);
+  else gfx_cor((GfxRect){ x, yy, w, h }, 0.5f, 1, 1, 1, 0.20f * a);
+  if (!osd && buf > frac + 0.002f) {
+    if (buf > 1.0f) buf = 1.0f;
+    gfx_cor((GfxRect){ x, yy, w * buf, h }, 0.5f,
+            1.0f, 1.0f, 1.0f, (osd ? 0.22f : 0.192f) * a);
+  }
+
+  // Mesmo o primeiro pixel aparece: o raio 0,5 vale para qualquer largura >= h.
+  if (w * frac > 0.5f) {
+    float fw = w * frac;
+    if (osd) {
+      GfxRect preenchido = { x, yy, fw, h };
+      gfx_rect(preenchido, 0, GFX_COR, 0, 1.0f, 0, 0.5f, 1, 1, 1,
+               (0.68f + hover) * a);
+      gfx_anel(preenchido, 0.5f, 1.0f, 1, 1, 1, (0.14f + hover * 0.5f) * a);
+    } else
+      gfx_rect((GfxRect){ x, yy, fw, h }, 0, GFX_COR, 0, 1.0f, 0, 0.5f,
+               ar, ag, ab, a);
+  }
+  if (osd) {
+    float markerX = x + w * frac - 1.5f;
+    if (markerX < x) markerX = x;
+    if (markerX > x + w - 3.0f) markerX = x + w - 3.0f;
+    gfx_cor((GfxRect){ markerX, yy, 3.0f, h },
+            0.0f, 1, 1, 1, fminf(1.0f, 0.92f + hover) * a);
+  }
+  if (osd) gfx_vidro_borda_osd((GfxRect){ x, yy, w, h }, 0.5f, 0.24f * a);
+  for (i = 0; i < nCaps; i++)
+    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, 1, 1, 1, 0.55f * a);
 }
 
 void plrui_barra(float x, float y, float w, float frac, float buf, int foco,
                  const float *caps, int nCaps, float a) {
-  float ar, ag, ab, h = foco ? 10.0f : 6.0f, yy = foco ? y - 2.0f : y;
-  int i;
-  if (a <= 0.002f) return;
-  if (frac < 0.0f) frac = 0.0f;
-  if (frac > 1.0f) frac = 1.0f;
-  ajustes_acento(&ar, &ag, &ab);
-  gfx_cor((GfxRect){ x, yy, w, h }, 0.5f, 1, 1, 1, 0.20f * a);
-  if (buf > frac + 0.002f) {
-    if (buf > 1.0f) buf = 1.0f;
-    gfx_cor((GfxRect){ x, yy, w * buf, h }, 0.5f, 1, 1, 1, 0.30f * a);
-  }
-  // Mesmo o primeiro pixel aparece: o raio 0,5 vale para qualquer largura >= h.
-  if (w * frac > 0.5f) {
-    float fw = w * frac;
-    if (fw < h) gfx_cor((GfxRect){ x, yy, fw, h }, 0.0f, ar, ag, ab, a);
-    else gfx_cor((GfxRect){ x, yy, fw, h }, 0.5f, ar, ag, ab, a);
-  }
-  for (i = 0; i < nCaps; i++)
-    gfx_cor((GfxRect){ x + w * caps[i] - 1.5f, yy - 4.0f, 3.0f, h + 8.0f }, 0.5f, 1, 1, 1, 0.55f * a);
-  if (foco) {
-    float cx = x + w * frac, cy = yy + h * 0.5f;
-    gfx_rect((GfxRect){ cx - 26.0f, cy - 20.0f, 52.0f, 56.0f }, 0, GFX_SOMBRA, 1.0f, 0, 0, 0.5f,
-             0, 0, 0, 0.5f * a);
-    gfx_cor((GfxRect){ cx - 13.0f, cy - 13.0f, 26.0f, 26.0f }, 0.5f, 1, 1, 1, a);
-  }
+  barra(x, y, w, frac, buf, foco, caps, nCaps, a, foco ? 11.52f : 9.36f, 0);
+}
+
+void plrui_barra_osd(float x, float y, float w, float frac, float buf, int foco,
+                     const float *caps, int nCaps, float a) {
+  barra(x, y, w, frac, buf, foco, caps, nCaps, a, 15.0f, 1);
 }
 
 void plrui_trilho(GfxRect r, float frac, float cr, float cg, float cb, float a) {

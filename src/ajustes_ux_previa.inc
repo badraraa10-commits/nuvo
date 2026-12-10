@@ -758,14 +758,10 @@ static float ajPreviaTamanhoAjustes(int op, float x, float y, float w) {
 // fontes, cada uma escrita nela mesma.
 static float ajPreviaFonte(int op, float x, float y, float w) {
   float s = w / 640.0f, h = w * 9.0f / 16.0f, ar, ag, ab;
-  int n = nValores(op), sel = valor[op], k;
+  const int sel = 0;
+  int k;
+  TxtFamilia amostra = TXT_FAMILIA_INTER;
   ajustes_acento(&ar, &ag, &ab);
-  if (sel < 0 || sel >= TXT_FAMILIA_N) sel = 0;
-  TxtFamilia amostra = (TxtFamilia)sel;
-  if (legfontes_selecionada(LEGFONTE_INTERFACE) >= 0) {
-    amostra = TXT_FAMILIA_IMPORTADA_UI;
-    sel = -1; // No bundled face is selected while an imported one is active.
-  }
   ajCenaArte(ajArte(AJA_FUNDO, ajCenaArteOp(op)), (GfxRect){ x, y, w, h }, 22, 0.3f);
   ajCenaVidro((GfxRect){ x + 28 * s, y + 28 * s, w - 56 * s, h - 56 * s }, 24 * s, 1);
   { TxtLinha l = txt_linha_familia(ajEstiloPxS(96 * s, 1), "Aa", 243, 242, 239, 255, amostra);
@@ -774,8 +770,7 @@ static float ajPreviaFonte(int op, float x, float y, float w) {
     txt_desenhar(l, x + 58 * s, y + 200 * s);
     l = txt_linha_corta_familia(ajEstiloPxS(14 * s, 0), ajMetaTitulo(9), 243, 242, 239, 255, 250 * s, amostra);
     txt_desenhar_alpha(l, x + 58 * s, y + 240 * s, 0.6f); }
-  if (n > TXT_FAMILIA_N) n = TXT_FAMILIA_N;
-  for (k = 0; k < n; k++) {
+  for (k = 0; k < 1; k++) {
     char t[96];
     float ly = y + (52 + k * 44) * s;
     TxtLinha l;

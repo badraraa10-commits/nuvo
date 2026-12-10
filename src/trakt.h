@@ -50,6 +50,19 @@ int  trakt_cabecalhos(const char **cab, char *aut, size_t nAut,
 int  trakt_cabecalhos_publicos(const char **cab, char *chave, size_t nChave);
 int  trakt_ativo(void);
 int  trakt_aguardando(void);
+enum {
+  TRAKT_OPERACAO_LISTA = 1,
+  TRAKT_OPERACAO_HISTORICO = 2,
+  TRAKT_OPERACAO_PLAYLIST = 3
+};
+enum {
+  TRAKT_ESTADO_NENHUMA = 0,
+  TRAKT_ESTADO_PENDENTE = 1,
+  TRAKT_ESTADO_CONFIRMADA = 2,
+  TRAKT_ESTADO_FALHA = 3
+};
+int trakt_lista_adicionar(long listaId, const char *imdb, const char *tipo);
+int trakt_operacao_estado(int tipo);
 // Outros workers (extras) capturam ambas as geracoes antes da rede. Troca do
 // Trakt no mesmo perfil invalida resposta sem limpar provas da conta/local.
 unsigned long long trakt_credencial_geracao(void);

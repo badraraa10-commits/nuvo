@@ -326,6 +326,7 @@ int gfx_arte_veu(GfxRect r, GLuint tex, float base, float aEsq, float aDir, floa
 // Deslize da arte do destaque dentro do proprio retangulo, em fracao da largura
 // (so GFX_HERO, GFX_HERO_CHEIO e GFX_VITRINE). Quem define devolve a 0.
 extern float gfx_desliza_atual;
+extern float gfx_desliza_zoom_atual;
 // 1 = o GFX_CARD deve sempre preencher a moldura com cover. Usado pela forma
 // editorial 4:3, que nao pode cair no contain quando recebe arte 16:9.
 extern float gfx_card_forcar_cover_atual;
@@ -795,6 +796,7 @@ void gfx_vidro_folha(GfxRect r, float raio, float a);
 // Borda de vidro (Liquid Glass): fio claro de 1 px e a luz que escorre do alto,
 // por cima do miolo. Nada em efeitos minimos (TVs fracas: so translucido liso).
 void gfx_vidro_borda(GfxRect r, float raio, float a);
+void gfx_vidro_borda_osd(GfxRect r, float raio, float a);
 void gfx_vidro_superficie(GfxRect r, float raio, float a);
 // Fio de REPOUSO de um cartao/painel de vidro. Obedece a "Contorno do vidro";
 // o anel de FOCO (gfx_vidro_foco) nunca passa por aqui.

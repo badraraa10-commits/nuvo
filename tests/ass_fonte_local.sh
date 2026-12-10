@@ -3,11 +3,11 @@
 set -eu
 cd "$(dirname "$0")/.."
 pkg-config --exists libass fribidi sdl2 SDL2_ttf
-font="${NV_TEST_FONT:-deploy/app/fonts/JetBrainsMonoNL-Regular.ttf}"
+font="${NV_TEST_FONT:-deploy/app/fonts/SFProDisplay-Regular.ttf}"
 [ -f "$font" ] || { echo 'ass_fonte_local: NV_TEST_FONT must name a real TrueType fixture' >&2; exit 1; }
-bold="${NV_TEST_FONT_BOLD:-deploy/app/fonts/JetBrainsMonoNL-SemiBold.ttf}"
+bold="${NV_TEST_FONT_BOLD:-deploy/app/fonts/SFProDisplay-Bold.ttf}"
 [ -f "$bold" ] || { echo 'ass_fonte_local: NV_TEST_FONT_BOLD must name the bold fixture' >&2; exit 1; }
-arabic="${NV_TEST_FONT_ARABIC:-deploy/app/fonts/NotoNaskhArabic-Regular.ttf}"
+arabic="${NV_TEST_FONT_ARABIC:-deploy/app/fonts/NuvioNaskhFallback-Regular.ttf}"
 [ -f "$arabic" ] || { echo 'ass_fonte_local: NV_TEST_FONT_ARABIC must name the attached fallback fixture' >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/nuvio-ass-font.XXXXXX")
 trap 'rm -rf "$work"' EXIT

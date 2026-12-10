@@ -2,7 +2,7 @@
 # Persistent private imports; actual SDL_ttf/FreeType, no graphics or document provider.
 set -eu
 cd "$(dirname "$0")/.."
-font="${NV_TEST_FONT:-deploy/app/fonts/InterDisplay-Regular.ttf}"
+font="${NV_TEST_FONT:-deploy/app/fonts/SFProDisplay-Regular.ttf}"
 if [ ! -f "$font" ]; then
   for candidate in /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /System/Library/Fonts/Supplemental/Arial.ttf; do
     if [ -f "$candidate" ]; then font="$candidate"; break; fi

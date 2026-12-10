@@ -588,7 +588,7 @@ static int nLinhas(int col) {
 // linha restaura o conjunto inteiro sem exigir dezenas de toques no controle.
 enum { EST_FONTE = 1, EST_COR = 2, EST_RESTAURAR = 9, EST_COR_BORDA = 10 };
 static const char *const EST_ROT[FX_N_ESTILO] = {
-  "Tamanho", "Fonte OpenSubtitles", "Cor", "Opacidade", "Fundo", "Posição", "Borda", "Atraso",
+  "Tamanho", "Fonte da legenda", "Cor", "Opacidade", "Fundo", "Posição", "Borda", "Atraso",
   "Negrito", "Restaurar padrão", "Cor da borda"
 };
 static const char *const EST_FUNDO[5] = { "Nenhum", "Escuro 25%", "Escuro 50%",
@@ -596,14 +596,13 @@ static const char *const EST_FUNDO[5] = { "Nenhum", "Escuro 25%", "Escuro 50%",
 static const char *const EST_BORDA[3] = { "Nenhuma", "Contorno", "Sombra" };
 static const char *const EST_OPAC[4]  = { "100%", "75%", "50%", "25%" };
 
-/* Com o ASS desenhado pelo libass, fonte, cor, fundo, posicao, borda, negrito
- * e cor da borda sao do arquivo ate a pessoa mexer no campo (aqui ou nos
+/* Com o ASS desenhado pelo libass, cor, fundo, posicao, borda e cor da borda
+ * sao do arquivo ate a pessoa mexer no campo (aqui ou nos
  * Ajustes): so entao ela vence (ver player_leg_estilo_tocou em player.h). A
  * linha intocada diz "Preservado pelo ASS", esmaecida, mas continua editavel.
  * Tamanho vira escala proporcional; opacidade e atraso valem igual. */
 static int estCampoAss(int linha) {
   switch (linha) {
-    case EST_FONTE: return PLR_LEG_FONTE;
     case EST_COR: return PLR_LEG_COR;
     case 4: return PLR_LEG_FUNDO;
     case 5: return PLR_LEG_POSICAO;
@@ -631,7 +630,7 @@ static void valorEstilo(int linha, char *dst, size_t tam) {
       else
         snprintf(dst, tam, "%d%%", e->tamanho);
       break;
-    case 1: snprintf(dst, tam, "%s", legfontes_selecionada(0) >= 0 ? legfontes_nome(legfontes_selecionada(0)) : TXT_FAMILIAS_PT[e->familia >= 0 && e->familia < TXT_FAMILIA_N ? e->familia : 0]); break;
+    case 1: snprintf(dst, tam, "%s", "SF Pro Display"); break;
     case 2: snprintf(dst, tam, "%s", VIDEO_LEG_CORES_PT[e->cor % VIDEO_LEG_NCORES]); break;
     case 3: snprintf(dst, tam, "%s", EST_OPAC[e->opacidade > 3 ? 3 : e->opacidade]); break;
     case 4: snprintf(dst, tam, "%s", EST_FUNDO[e->fundo > 4 ? 4 : e->fundo]); break;
@@ -644,8 +643,6 @@ static void valorEstilo(int linha, char *dst, size_t tam) {
       if (!a) snprintf(dst, tam, "0 s");
       else    { snprintf(dst, tam, "%+.2f s", a / 1000.0f); plrui_decimal(dst); }
       break; }
-    // Negrito vale para o que o app desenha (OpenSubtitles e legenda externa);
-    // a faixa que o player da TV desenha segue o peso do aparelho.
     case 8: snprintf(dst, tam, "%s", i18n(e->negrito ? "Ligado" : "Desligado")); break;
     case EST_COR_BORDA: {
       int c = e->corBorda >= 0 && e->corBorda < VIDEO_LEG_NCORES ? e->corBorda : 0;
@@ -674,7 +671,7 @@ static void ciclarEstilo(int linha) {
 
 // --- CONTROLES DA ABA ESTILO (dono, 11/10) ------------------------------------
 // OK em Tamanho, Opacidade, Posicao e Atraso abre um SLIDER logo abaixo do item;
-// Cor abre a paleta de amostras; Fonte, a lista com cada nome na propria fonte.
+// Cor abre a paleta de amostras; Fonte usa SF Pro Display Regular.
 // O controle ocupa o lugar da grade, com a mola da tela. No Mobile a lista de
 // fontes reserva as quatro fileiras inteiras. Tudo aplica ao vivo; OK/Voltar fecham o controle e so o
 // Voltar seguinte fecha o painel.
@@ -712,7 +709,7 @@ static void estGravar(int i, int v) {
   const EstSlider *s = &EST_SL[i];
   v = v < s->min ? s->min : v > s->max ? s->max : v;
   switch (i) {
-    case 0: e->tamanho = v; break;
+    case 0: if (e->tamanho != v) player_leg_estilo_tocou(PLR_LEG_TAMANHO); e->tamanho = v; break;
     case 3: e->opacidade = 3 - v; break;
     case 5: if (e->posicao != v) player_leg_estilo_tocou(PLR_LEG_POSICAO); e->posicao = v; break;
     default: e->atrasoMs = v; break;
@@ -734,10 +731,8 @@ static void estDeFrac(int i, float f) {
 }
 static void estAbrir(int i) {
   ctl = ctlVis = i; ctlRep = 0;
-  int fonteLocal = legfontes_selecionada(0);
   ctlSub = i == EST_COR ? player_leg_estilo()->cor
-         : i == EST_FONTE && fonteLocal >= 0 ? TXT_FAMILIA_N + fonteLocal
-         : i == EST_FONTE ? player_leg_estilo()->familia : 0;
+         : i == EST_FONTE ? TXT_FAMILIA_INTER : 0;
   if (i == EST_COR_BORDA) {
     unsigned rgb = ajustes_leg_borda_rgb(player_leg_estilo()->corBorda);
     for (int c = 0; c < VIDEO_LEG_NCORES; c++)
@@ -748,6 +743,7 @@ static void estAbrir(int i) {
 static void estEscolher(int i) {   // amostra / fonte `i`: aplica ao vivo
   VideoLegendaEstilo *e = player_leg_estilo();
   int pres = estiloPreservadoAss(ctl);   // OK no valor atual tambem vence o ASS
+  if (ctl == EST_FONTE && i != TXT_FAMILIA_INTER) return;
   ctlSub = i;
   if (ctl == EST_COR) {
     if (e->cor == i && !pres) return;
@@ -1182,9 +1178,9 @@ static int estiloTecla(SDL_Keycode k, int rep) {
     if (ok) { if (t > 1) estEscolher(ctlSub); ctl = -1; return 1; }
     if (t == 1) { if (dx) estPasso(ctl, dx, rep); }
     else if (t == 2) { if (dx) estEscolher((ctlSub + dx + VIDEO_LEG_NCORES) % VIDEO_LEG_NCORES); }
-    else {   // fontes: 2 colunas, bundled followed by imported faces
+    else {   // a legenda usa uma única família: SF Pro Display Regular
       int n = ctlSub + dx + dy * 2;
-      if (n >= 0 && n < TXT_FAMILIA_N + legfontes_n()) estEscolher(n);
+      if (n == 0) estEscolher(n);
     }
     return 1;
   }
@@ -1915,7 +1911,7 @@ static void celulaEstilo(int i, GfxRect r, float a, int ativa) {
 static float estiloGradeH(void) {
   float h = IL_EST_CEL_H * IL_EST_FILEIRAS + 6.0f * (IL_EST_FILEIRAS - 1);
   if (ctl == EST_FONTE || (ctlVis == EST_FONTE && ctlAnim > .005f)) {
-    int rows = (TXT_FAMILIA_N + legfontes_n() + 1) / 2;
+    int rows = 1;
     float fontes = estiloCelulaH() * rows + 8.0f * (rows - 1);
     if (fontes > h) h = fontes;
   }
@@ -2026,28 +2022,18 @@ static void paletaCtl(GfxRect r, float a, int ativo) {
 // A LISTA de fontes: cada nome escrito NA PROPRIA fonte, 2 colunas, no lugar da
 // grade (mesma altura). A em uso leva o check no acento; o foco, a superficie.
 static void fontesCtl(GfxRect r, float a, int ativo) {
-  int total = TXT_FAMILIA_N + legfontes_n(), rows = (total + 1) / 2;
-  float vao = 8.0f, cw = (r.w - vao) * 0.5f, ch = (r.h - vao * (rows - 1)) / rows, ar, ag, ab;
-  int i;
+  float ar, ag, ab;
   ajustes_acento_marca(&ar, &ag, &ab);
-  int fonteLocal = legfontes_selecionada(0);
-  for (i = 0; i < total; i++) {
-    GfxRect c = { r.x + (i % 2) * (cw + vao), r.y + (i / 2) * (ch + vao), cw, ch };
-    float ai = a * anim_clamp(ctlAnim * 1.7f - (float)i * 0.06f, 0.0f, 1.0f);
-    int importada = i >= TXT_FAMILIA_N;
-    int em = importada ? fonteLocal == i - TXT_FAMILIA_N
-                       : fonteLocal < 0 && i == player_leg_estilo()->familia;
-    int sel = i == ctlSub;
-    float tw = cw - 40.0f - 34.0f;
-    const char *nome = importada ? legfontes_nome(i - TXT_FAMILIA_N) : TXT_FAMILIAS_PT[i];
-    TxtLinha n = importada
-               ? txt_linha_corta(TXT_G30B, nome, 243, 242, 239, sel ? 255 : 220, tw)
-               : txt_linha_corta_familia(TXT_G30B, nome, 243, 242, 239, sel ? 255 : 220, tw, (TxtFamilia)i);
-    if (sel) plrui_linha_foco(c, 22.0f, ai); else fundoCtl(c, ai);
-    txt_desenhar_alpha(n, c.x + 22.0f, c.y + (c.h - (float)n.h) * 0.5f, ai);
-    if (em) gfx_icone((GfxRect){ c.x + c.w - 22.0f - 26.0f, c.y + (c.h - 26.0f) * 0.5f, 26.0f, 26.0f }, "pl_check", ar, ag, ab, ai);
-    if (ativo) ponteiro_alvo(c.x, c.y, c.w, c.h, ponteiroSub, ponteiroEscolher, i, 0);
-  }
+  GfxRect c = { r.x, r.y, (r.w - 8.0f) * 0.5f, r.h };
+  float ai = a * anim_clamp(ctlAnim * 1.7f, 0.0f, 1.0f);
+  TxtLinha n = txt_linha_corta(TXT_G30B, "SF Pro Display",
+                               243, 242, 239, 255, c.w - 74.0f);
+  plrui_linha_foco(c, 22.0f, ai);
+  txt_desenhar_alpha(n, c.x + 22.0f, c.y + (c.h - (float)n.h) * 0.5f, ai);
+  gfx_icone((GfxRect){ c.x + c.w - 48.0f,
+                       c.y + (c.h - 26.0f) * 0.5f, 26.0f, 26.0f },
+            "pl_check", ar, ag, ab, ai);
+  (void)ativo;
 }
 
 static void controleEstilo(int i, GfxRect g, float a, int ativo) {
@@ -2131,6 +2117,7 @@ static void faixas_desenharCorpo_(Uint32 agora) {
       memset(&p, 0, sizeof p);
       p.w = est ? NV_TELA_W - 192.0f : IL_W;
       p.h = est ? alturaEstilo() : modo ? legendasui_altura() : alturaLista(0);
+      p.fundoArteCorpo = 1;
       p.corpo = corpoIlha;
       plrilha_pedir(&p); } }
 }

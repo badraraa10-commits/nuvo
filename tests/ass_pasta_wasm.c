@@ -2,7 +2,7 @@
 // No wasm o libass nao recebia o NotoNaskhArabic: SDL_GetBasePath devolve "/", a
 // pasta "/fonts" nao existe e a de reserva "deploy/app/fonts" tambem nao; as
 // fontes do app vivem em /app/fonts. O log do relato mostrava
-// "fontselect: (Noto Naskh Arabic, 400, 0) -> /app/fonts/InterDisplay-Regular.ttf".
+// "fontselect: (Noto Naskh Arabic, 400, 0) -> /app/fonts/SFProDisplay-Regular.ttf".
 //
 //   bash tests/ass_pasta_wasm.sh
 #include "../src/assrender.h"

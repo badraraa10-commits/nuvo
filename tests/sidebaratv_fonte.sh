@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sidebar Apple TV: rotulo mais pesado, cabecalho "Streaming" marcante, miolo
+# Sidebar Apple TV: weights from real SF Pro faces, cabecalho "Streaming", miolo
 # do painel com piso de opacidade e relogio unico com a barra aberta.
 export TMPDIR="${TMPDIR:-/tmp}"
 TMPDIR="${TMPDIR%/}"
@@ -13,11 +13,12 @@ python3 - "$work/sidebaratv_fonte_impl.h" <<'PY'
 from pathlib import Path
 import sys
 s = Path('src/text.c').read_text()
-a = s.index('enum { PESO_REGULAR')
+a = s.index('enum { PESO_LIGHT')
 b = s.index('}', s.index('void txt_estilo_medidas(')) + 1
 Path(sys.argv[1]).write_text(s[a:b] + '\n')
 PY
+link=()
+if [ "$(uname -s)" = Darwin ]; then link=(-Wl,-undefined,dynamic_lookup); fi
 cc tests/sidebaratv_fonte.c -Isrc -I"$work" -I/opt/homebrew/include -I/opt/homebrew/include/SDL2 \
-  -Wno-deprecated-declarations -Wno-macro-redefined \
-  -Wl,-undefined,dynamic_lookup -o "$work/teste"
+  -Wno-deprecated-declarations -Wno-macro-redefined "${link[@]}" -o "$work/teste"
 "$work/teste"

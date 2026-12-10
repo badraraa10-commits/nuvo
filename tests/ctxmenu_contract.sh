@@ -52,6 +52,23 @@ rg -q 'ops\[nOps\]\.rot = rot' src/ctxmenu.c
 # enquanto o laco de animacao vai so ate CTX_MAX foi exatamente o defeito.
 rg -q 'for \(i = 0; i < CTX_MAX; i\+\+\)' src/ctxmenu.c
 
+# As acoes novas do cartaz e do seletor de playlists nao podem ficar presas
+# dentro do ramo das extras sociais (que so aceita OP_EXTRA + k).
+linha_aplicar=$(rg -n '^static void aplicar\(void\)' src/ctxmenu.c | cut -d: -f1)
+linha_playlist=$(rg -n 'if \(acao >= OP_PLAYLIST_ITEM\)' src/ctxmenu.c | cut -d: -f1)
+linha_extra=$(rg -n 'if \(acao >= OP_EXTRA && acao < OP_EXTRA \+ nExtras\)' src/ctxmenu.c | cut -d: -f1)
+[ "$linha_aplicar" -lt "$linha_playlist" ] && [ "$linha_playlist" -lt "$linha_extra" ]
+rg -q 'home_nao_interessar\(ci->imdb\)' src/ctxmenu.c
+rg -q 'juntar\("Não recomendar este canal", OP_NAO_RECOMENDAR_CANAL\)' src/ctxmenu.c
+rg -q 'OP_NAO_RECOMENDAR_CANAL' src/ctxmenu.c
+rg -q 'home_nao_recomendar_canal\(ci->channelId\)' src/ctxmenu.c
+rg -q '"channel_id", d->channelId' src/descoberta.c
+rg -q 'filtrarNaoInteressados\(&fileiras\[destino\]\)' src/home.c
+rg -q 'naoInteressaCanalTem\(it->channelId\)' src/home.c
+rg -q 'naoInteressaRev == ultNaoInteressaRev' src/home.c
+rg -q 'https://api.trakt.tv/users/me/lists/%ld/items' src/trakt.c
+rg -q 'if \(status >= 200 && status < 300\) resultado = TK_OP_CONFIRMADA' src/trakt.c
+
 # TIRAR DE CONTINUAR PEDE CONFIRMACAO (dono, 02/10): em aplicar() o desvio
 # para a pagina 2 vem ANTES da remocao, e a pagina 2 so chama aplicar() com o
 # foco no primeiro botao. O caminho de eventos e coberto em tests/hold.c.

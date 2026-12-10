@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <time.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -353,6 +354,53 @@ void dados_sincronizar_logo(void) {
 
 static char dir[512];
 static char clienteId[64];
+static volatile int sessaoGravacaoEtapa, sessaoGravacaoErrno;
+
+enum {
+  SESSAO_GRAVACAO_OK,
+  SESSAO_GRAVACAO_CAMINHO,
+  SESSAO_GRAVACAO_ABRIR,
+  SESSAO_GRAVACAO_ESCREVER,
+  SESSAO_GRAVACAO_FLUSH,
+  SESSAO_GRAVACAO_FSYNC_ARQUIVO,
+  SESSAO_GRAVACAO_FECHAR,
+  SESSAO_GRAVACAO_RENAME,
+  SESSAO_GRAVACAO_ABRIR_DIR,
+  SESSAO_GRAVACAO_FSYNC_DIR
+};
+
+static void registrarErroGravacao(const char *nome, int etapa, int erro) {
+  if (!nome || strcmp(nome, "sessao.txt")) return;
+  __atomic_store_n(&sessaoGravacaoErrno, erro, __ATOMIC_RELAXED);
+  __atomic_store_n(&sessaoGravacaoEtapa, etapa, __ATOMIC_RELEASE);
+  printf("[dados] falha ao gravar sessao: etapa=%d errno=%d\n", etapa, erro);
+  fflush(stdout);
+}
+
+static int fsyncDiretorioNaoSuportado(int erro) {
+  if (erro == EINVAL) return 1;
+#ifdef ENOTSUP
+  if (erro == ENOTSUP) return 1;
+#endif
+#ifdef EOPNOTSUPP
+  if (erro == EOPNOTSUPP) return 1;
+#endif
+  return 0;
+}
+
+void dados_erro_sessao_gravacao(char *dst, unsigned tam) {
+  static const char *const etapas[] = {
+    "ok", "path", "open", "write", "flush", "fsync-file",
+    "close", "rename", "open-directory", "fsync-directory"
+  };
+  int etapa, erro;
+  if (!dst || !tam) return;
+  etapa = __atomic_load_n(&sessaoGravacaoEtapa, __ATOMIC_ACQUIRE);
+  erro = __atomic_load_n(&sessaoGravacaoErrno, __ATOMIC_RELAXED);
+  if (etapa < 0 || etapa >= (int)(sizeof etapas / sizeof *etapas)) etapa = 0;
+  if (!etapa) { dst[0] = 0; return; }
+  snprintf(dst, tam, "stage=%s errno=%d", etapas[etapa], erro);
+}
 
 // Tenta criar a pasta e escrever nela. Criar nao basta: em varios pontos do
 // sistema de arquivos do aparelho o mkdir passa e o open falha depois, e um
@@ -533,34 +581,86 @@ char *dados_caminho(char *dst, unsigned tam, const char *nome) {
 // Posicao de cursor e re-obtivel — perde-la ao fechar o app custa uma rolagem,
 // contra 30-52 ms de quadro travado a cada passo.
 static int gravarInterno(const char *nome, const char *conteudo, int leve) {
-  char caminho[600], tmp[600];
+  char caminho[600], tmp[605];
   FILE *f;
   size_t n;
-  if (!dados_caminho(caminho, sizeof caminho, nome)) return 0;
+  if (nome && !strcmp(nome, "sessao.txt")) {
+    __atomic_store_n(&sessaoGravacaoErrno, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&sessaoGravacaoEtapa, SESSAO_GRAVACAO_OK, __ATOMIC_RELEASE);
+  }
+  if (!dados_caminho(caminho, sizeof caminho, nome)) {
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_CAMINHO, errno);
+    return 0;
+  }
   snprintf(tmp, sizeof tmp, "%s.tmp", caminho);
   NV_FS_TRAVAR();
   f = fopen(tmp, "w");
-  if (!f) { NV_FS_LIBERAR(); return 0; }
+  if (!f) {
+    int e = errno;
+    NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_ABRIR, e);
+    return 0;
+  }
   n = conteudo ? strlen(conteudo) : 0;
-  if (n && fwrite(conteudo, 1, n, f) != n) { fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0; }
-  // Progress must survive power loss, including the directory entry rename.
+  if (n && fwrite(conteudo, 1, n, f) != n) {
+    int e = errno;
+    fclose(f); remove(tmp); NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_ESCREVER, e);
+    return 0;
+  }
+  // Session credentials and progress must survive process/device termination,
+  // including the file contents and the directory entry rename.
 #ifndef __EMSCRIPTEN__
-  int durable = !strcmp(nome, "progresso.txt");
-  if (durable && (fflush(f) != 0 || fsync(fileno(f)) != 0)) {
-    fclose(f); remove(tmp); NV_FS_LIBERAR(); return 0;
+  int durable = !strcmp(nome, "progresso.txt") || !strcmp(nome, "sessao.txt");
+  if (durable && fflush(f) != 0) {
+    int e = errno;
+    fclose(f); remove(tmp); NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_FLUSH, e);
+    return 0;
+  }
+  if (durable && fsync(fileno(f)) != 0) {
+    int e = errno;
+    fclose(f); remove(tmp); NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_FSYNC_ARQUIVO, e);
+    return 0;
   }
 #endif
-  if (fclose(f) != 0) { remove(tmp); NV_FS_LIBERAR(); return 0; }
-  if (rename(tmp, caminho) != 0) { remove(tmp); NV_FS_LIBERAR(); return 0; }
+  if (fclose(f) != 0) {
+    int e = errno;
+    remove(tmp); NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_FECHAR, e);
+    return 0;
+  }
+  if (rename(tmp, caminho) != 0) {
+    int e = errno;
+    remove(tmp); NV_FS_LIBERAR();
+    registrarErroGravacao(nome, SESSAO_GRAVACAO_RENAME, e);
+    return 0;
+  }
 #ifndef __EMSCRIPTEN__
   if (durable) {
     int fd = open(dir, O_RDONLY | O_DIRECTORY);
-    int ok = fd >= 0 && fsync(fd) == 0;
+    int erroEtapa = fd < 0 ? SESSAO_GRAVACAO_ABRIR_DIR :
+                    fsync(fd) == 0 ? SESSAO_GRAVACAO_OK : SESSAO_GRAVACAO_FSYNC_DIR;
+    int e = erroEtapa == SESSAO_GRAVACAO_OK ? 0 : errno;
     if (fd >= 0) close(fd);
-    if (!ok) { NV_FS_LIBERAR(); return 0; }
+    // Some Android filesystems reject fsync on directories even though the
+    // file itself was fsynced and atomically renamed. That is sufficient for
+    // process death/Force stop; do not turn a completed login into an error.
+    if (erroEtapa == SESSAO_GRAVACAO_FSYNC_DIR && fsyncDiretorioNaoSuportado(e)) {
+      printf("[dados] fsync de diretorio nao suportado; arquivo atomico mantido\n");
+      erroEtapa = SESSAO_GRAVACAO_OK;
+    }
+    if (erroEtapa != SESSAO_GRAVACAO_OK) {
+      NV_FS_LIBERAR();
+      registrarErroGravacao(nome, erroEtapa, e);
+      return 0;
+    }
   }
 #endif
   NV_FS_LIBERAR();
+  if (nome && !strcmp(nome, "sessao.txt"))
+    __atomic_store_n(&sessaoGravacaoEtapa, SESSAO_GRAVACAO_OK, __ATOMIC_RELEASE);
 #ifdef __EMSCRIPTEN__
   if (leve) sujoLeve = 1; else sujo = 1;
 #else
@@ -702,7 +802,7 @@ const char *dados_cliente_id(void) {
   // aparelho para nao ecoar a propria escrita, nao protege nada.
   dados_uuid(clienteId, sizeof clienteId);
 
-  { char linha[64];
+  { char linha[sizeof clienteId + 1];
     snprintf(linha, sizeof linha, "%s\n", clienteId);
     dados_gravar("cliente.txt", linha); }
   return clienteId;

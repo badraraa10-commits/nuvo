@@ -967,7 +967,7 @@ static void soltarFioAtual(void) {
 
 // Abre o fio de decode para `caminho` num card de `largAlvo`. Deixa `fio`
 // NULL quando o GIF nao anima (e `recusado` quando e pelo orcamento).
-static void abrir(const char *caminho, int largAlvo) {
+static void abrir(const char *caminho, int largAlvo, int prioritaria) {
   size_t n = 0, custo, orc;
   unsigned char *b = lerTudo(caminho, &n);
   GifQuadro q0[2];
@@ -983,7 +983,7 @@ static void abrir(const char *caminho, int largAlvo) {
   }
 #ifdef NV_ANDROID
   /* Low-RAM TVs keep the same first-frame artwork without an animation worker. */
-  if (gif_js_memoria_gb() < 3.0) {
+  if (!prioritaria && gif_js_memoria_gb() < 3.0) {
     free(b); recusado = 1; return;
   }
 #endif
@@ -1001,7 +1001,7 @@ static void abrir(const char *caminho, int largAlvo) {
   // O ORCAMENTO continua valendo, agora por RITMO (#141): recusado, fica a
   // foto parada.
   custo = gif_custo(fioQ, telaW, telaH, nominal);
-  orc = orcamento();
+  orc = prioritaria ? GIF_SEM_TETO : orcamento();
   estica = gif_estica(custo, orc);
   if (estica == 0.0) {
     printf("[gif] %d quadros %dx%d em %d ms = %.1f MB/s, acima de %.0fx o orcamento de %u MB/s: fica o primeiro quadro\n",
@@ -1044,25 +1044,25 @@ static void subir(const GifFaixa *f) {
   }
 }
 
-GLuint gif_textura(const char *caminho, int largAlvo) {
+static GLuint textura(const char *caminho, int largAlvo, int prioritaria) {
   double agora;
   int k;
   if (!caminho || !caminho[0] || largAlvo < 8) return 0;
   agora = emscripten_get_now();
   ultimoUso = agora;
-  if (!orcamento()) return 0;
+  if (!prioritaria && !orcamento()) return 0;
 
   if (strcmp(preso, caminho)) {
     soltarFioAtual();
     recusado = 0;
     snprintf(preso, sizeof preso, "%s", caminho);
-    abrir(caminho, largAlvo);
+    abrir(caminho, largAlvo, prioritaria);
   } else if (fio && largAlvo > fioW + fioW / 4 && fioW < telaW) {
     // O CARD CRESCEU (o foco amplia o avatar): a saida pequena ficaria
     // borrada. Reabre maior; ate o primeiro quadro novo quem chama segura a
     // textura que ja tem.
     soltarFioAtual();
-    abrir(caminho, largAlvo);
+    abrir(caminho, largAlvo, prioritaria);
   }
   if (recusado || !fio) return 0;
   if (!tex) {
@@ -1100,6 +1100,14 @@ GLuint gif_textura(const char *caminho, int largAlvo) {
   return mostrou ? tex : 0;
 }
 
+GLuint gif_textura(const char *caminho, int largAlvo) {
+  return textura(caminho, largAlvo, 0);
+}
+
+GLuint gif_textura_prioritaria(const char *caminho, int largAlvo) {
+  return textura(caminho, largAlvo, 1);
+}
+
 void gif_parar(void) {
   if (!preso[0]) return;
   soltarFioAtual();
@@ -1132,6 +1140,10 @@ int gif_recusou(const char *caminho) {
 #else   /* webOS e Mac: sem animacao. Ver o cabecalho de gif.h. */
 
 GLuint gif_textura(const char *caminho, int largAlvo) {
+  (void)caminho; (void)largAlvo;
+  return 0;
+}
+GLuint gif_textura_prioritaria(const char *caminho, int largAlvo) {
   (void)caminho; (void)largAlvo;
   return 0;
 }

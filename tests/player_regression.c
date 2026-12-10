@@ -11,6 +11,7 @@
 #include "extras.h"
 #include "trakt.h"
 #include "traktscrobble.h"
+#include "pausao.h"
 #include "addons.h"
 #include "rede.h"
 #include "detail.h"
@@ -63,7 +64,7 @@ static void comFonte(void) {
   static const VideoSimulacao sim={.aceita=1,.pronto=1};
   video_simular(&sim);player_definir_fonte("https://example.invalid/e.mp4");
 }
-// Serie com fonte pronta (cca9acf95): Play, Proximo, Recarregar, Legendas.
+// Serie com fonte pronta: Play, Proximo, Audio, Legendas, Fontes.
 static void paraLegendas(void) {
   teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);
 }
@@ -161,6 +162,11 @@ static void testar(void) {
   episodios_abrir(0,2,4);episodios_atualizar(.016f);tecla(SDLK_DOWN);tecla(SDLK_RETURN);
   assert(episodios_escolheu(&t,&e) && t==2 && e==5);
   assert(!episodios_escolheu(&t,&e));
+  episodios_abrir_a_seguir(0,2,4);episodios_atualizar(.016f);
+  assert(episodios_foco_linha()==0 && episodios_rolagem()==0);
+  tecla(SDLK_DOWN);tecla(SDLK_RETURN);
+  assert(episodios_escolheu(&t,&e) && t==2 && e==5);
+  assert(!episodios_escolheu(&t,&e));
   player_abrir(0,NULL);player_definir_episodio(2,4);
   assert(player_carregando());comFonte();assert(!player_carregando());
   // A ABREVIACAO SEGUE O IDIOMA: T de Temporada em portugues, S de Season em
@@ -175,16 +181,26 @@ static void testar(void) {
   assert(strstr(player_linha_episodio(),"Episódio 24"));
   assert(player_proximo_episodio()&&player_proximo_episodio()->temporada==2&&player_proximo_episodio()->episodio==5);
   paraLegendas();teclaPlayer(SDLK_RETURN);
-  assert(player_pediu_faixas()==2); /* Play, legendas (ordem do Glass UI): sem saltos. */
+  assert(player_pediu_faixas()==2); /* Proximo desabilitado, Audio, Legendas. */
   assert(player_controles_visiveis());
-  teclaPlayer(SDLK_DOWN);assert(!player_controles_visiveis());
-  teclaPlayer(SDLK_DOWN);assert(player_controles_visiveis());
+  teclaPlayer(SDLK_ESCAPE);assert(!player_controles_visiveis());
+  teclaPlayer(SDLK_DOWN);assert(player_controles_visiveis() && !player_foco_na_barra());
+  teclaPlayer(SDLK_RETURN);assert(player_pediu_faixas()==0); /* Down revela Play, nao Legendas. */
+  teclaPlayer(SDLK_DOWN);assert(player_foco_na_barra());
+  teclaPlayer(SDLK_DOWN);assert(!player_foco_na_barra());
+  teclaPlayer(SDLK_RETURN);assert(pausao_info_manual() && pausao_visivel());
+  teclaPlayer(SDLK_ESCAPE);assert(!pausao_visivel());
   // #305: CIMA na barra (topo, sem trecho pulavel) esconde; a tecla seguinte revela.
   teclaPlayer(SDLK_UP);assert(player_controles_visiveis());   // botoes -> barra
   teclaPlayer(SDLK_UP);assert(!player_controles_visiveis());  // barra -> esconde
   teclaPlayer(SDLK_UP);assert(player_controles_visiveis());
-  teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RETURN);
-  assert(player_pediu_fontes());   /* legendas -> audio -> proporcao -> fontes */
+  teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RETURN);
+  assert(player_pediu_fontes());   /* Legendas -> Fontes. */
+  teclaPlayer(SDLK_UP);assert(player_foco_na_barra());
+  teclaPlayer(SDLK_DOWN);assert(!player_foco_na_barra());
+  teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RIGHT);teclaPlayer(SDLK_RETURN);
+  assert(episodios_aberto() && episodios_foco_linha()==0);
+  episodios_fechar();
   player_encerrar();
   // #109: a tecla que revela os controles decide o foco. Com o foco em
   // Legendas e os controles escondidos, OK pausa e os controles sobem NO PLAY
@@ -192,7 +208,12 @@ static void testar(void) {
   // Sessao sem URL tambem nao tem video proprio (registro 1518).
   player_abrir(0,NULL);assert(!player_tem_video());player_definir_episodio(2,4);comFonte();
   paraLegendas();      // foco em Legendas
-  teclaPlayer(SDLK_DOWN);assert(!player_controles_visiveis());
+  teclaPlayer(SDLK_DOWN);assert(player_foco_na_barra());
+  teclaPlayer(SDLK_DOWN);assert(!player_foco_na_barra());
+  teclaPlayer(SDLK_DOWN);teclaPlayer(SDLK_RETURN);
+  assert(pausao_info_manual() && pausao_visivel());
+  teclaPlayer(SDLK_ESCAPE);assert(!pausao_visivel());
+  teclaPlayer(SDLK_DOWN);assert(!player_foco_na_barra());
   teclaPlayer(SDLK_RETURN);assert(player_controles_visiveis());
   teclaPlayer(SDLK_RETURN);assert(player_pediu_faixas()==0);
   // A tecla fisica Play/Pause (SDLK_PAUSE, traduzida pela casca da Samsung)

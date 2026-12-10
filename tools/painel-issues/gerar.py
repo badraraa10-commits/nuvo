@@ -125,7 +125,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     fonts = os.path.join(a.out, "fonts")
     os.makedirs(fonts, exist_ok=True)
-    for name in ("InterDisplay-Regular.ttf", "InterDisplay-Bold.ttf"):
+    for name in ("SFProDisplay-Regular.ttf", "SFProDisplay-Bold.ttf"):
         shutil.copy2(os.path.join(a.repo, "deploy", "app", "fonts", name), fonts)
 
     with open(os.path.join(a.out, "data.json"), "w", encoding="utf-8") as f:

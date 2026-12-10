@@ -69,6 +69,7 @@
 #define PAUSAO_COM_FADE   350.0f
 
 static int    visivel;
+static int    infoManual;
 static float  anim;            // 0..1, a entrada por mola
 static Uint32 desdeQuando;     // quando a condicao passou a valer; 0 = nao vale
 static Uint32 comT0;           // quando o painel subiu: relogio da rotacao dos comentarios
@@ -87,6 +88,7 @@ void pausao_activity(void) {
 
 void pausao_fechar(void) {
   visivel = 0;
+  infoManual = 0;
   anim = 0.0f;
   desdeQuando = 0;
   idxItem = -1;
@@ -97,6 +99,26 @@ void pausao_fechar(void) {
 
 int pausao_indice(void) { return cat_indice_vivo(idxItem, idItem); }
 
+void pausao_abrir_info(int idx, const char *imdb, int temporada, int episodio,
+                       const char *linhaEp, const char *sinopseEp) {
+  const CatItem *c;
+  idxItem = idx;
+  snprintf(idItem, sizeof idItem, "%s", imdb ? imdb : "");
+  snprintf(epLinha, sizeof epLinha, "%s", linhaEp ? linhaEp : "");
+  snprintf(epSinopse, sizeof epSinopse, "%s", sinopseEp ? sinopseEp : "");
+  epTemp = temporada;
+  epEp = episodio;
+  infoManual = 1;
+  visivel = 1;
+  anim = 0.0f;
+  comProntos = 0;
+  c = cat_item(pausao_indice());
+  if (c && idItem[0] && !strncmp(idItem, "tt", 2))
+    extras_resumo_pedir(idItem, !strcmp(c->tipo, "series"), c->sinopse[0] == 0);
+}
+
+int pausao_info_manual(void) { return infoManual; }
+
 void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
                       const char *imdb, int temporada, int episodio,
                       const char *linhaEp, const char *sinopseEp) {
@@ -105,6 +127,12 @@ void pausao_atualizar(float dt, Uint32 agora, int podeSubir, int idx,
   snprintf(epLinha, sizeof epLinha, "%s", linhaEp ? linhaEp : "");
   snprintf(epSinopse, sizeof epSinopse, "%s", sinopseEp ? sinopseEp : "");
   epTemp = temporada; epEp = episodio;
+  if (infoManual) {
+    visivel = 1;
+    anim = anim_mola(anim, 1.0f, dt, NV_MOLA_FOCO);
+    if (anim > 1.0f) anim = 1.0f;
+    return;
+  }
   // As notas tambem sao pedidas na espera (resumo por IMDb, cache e fio proprios).
   if (podeSubir && ajustes_pausa_overlay() && ajustes_pausa_notas() && imdb && !strncmp(imdb, "tt", 2) && episodio <= 0) {
     const CatItem *c = cat_item(pausao_indice());
@@ -158,6 +186,11 @@ int pausao_evento(const SDL_Event *e) {
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE) return PAUSAO_LIVRE;
 
+  if (infoManual) {
+    pausao_fechar();
+    return PAUSAO_CONSUMIU;
+  }
+
   visivel = 0;
   desdeQuando = 0;
 
@@ -191,28 +224,81 @@ float pausao_selo(float x, float y, int direita, float a) {
 
 
 // Os campos da meta do catalogo com o ponto de 4 px entre eles (21/400 a 66%).
-static float metaPontos(const char *meta, float x, float y, float maxW, float a) {
+static float metaPontos(const char *meta, float x, float y, float maxW,
+                        float escala, float a) {
   char m[192];
   char *q = m, *f;
   float x0 = x;
   int prim = 1;
+  TxtEstilo estilo = infoManual ? TXT_ILHA_CORPO : TXT_ILHA_APOIO;
   snprintf(m, sizeof m, "%s", meta);
   while (q && *q) {
     TxtLinha l;
     f = strstr(q, " \xc2\xb7 ");
     if (f) *f = 0;
     if (!*q) { q = f ? f + 4 : NULL; continue; }   // campo vazio: sem ponto solto
-    l = txt_linha(TXT_CAPTION2, q, 243, 242, 239, 168);
+    l = txt_linha(estilo, q, 243, 242, 239, 168);
     if (!prim) {
-      gfx_cor((GfxRect){ x + 10.0f, y + l.h * 0.5f - 2.0f, 4.0f, 4.0f }, 0.5f, 0.953f, 0.949f, 0.937f, 0.40f * a);
-      x += 24.0f;
+      gfx_cor((GfxRect){ x + 10.0f * escala, y + l.h * 0.5f - 2.0f * escala,
+                         4.0f * escala, 4.0f * escala },
+              0.5f, 0.953f, 0.949f, 0.937f, 0.40f * a);
+      x += 24.0f * escala;
     }
     if (x + l.w > x0 + maxW) break;
     txt_desenhar_alpha(l, x, y, a);
     x += l.w; prim = 0;
     q = f ? f + 4 : NULL;
   }
-  return (float)txt_linha(TXT_CAPTION2, "Ag", 0, 0, 0, 255).h;
+  return (float)txt_linha(estilo, "Ag", 0, 0, 0, 255).h;
+}
+
+static void metaEpisodio(char *saida, size_t tam) {
+  const CatEp *ep = NULL;
+  int i;
+  char ano[5] = "";
+  const char *dur = "";
+  for (i = 0; i < cat_n_episodios(idxItem); i++) {
+    const CatEp *candidato = cat_episodio(idxItem, i);
+    if (candidato && candidato->temporada == epTemp && candidato->episodio == epEp) {
+      ep = candidato;
+      break;
+    }
+  }
+  if (ep) {
+    const char *data = ep->dataIso[0] ? ep->dataIso : ep->data;
+    if (data && strlen(data) >= 4) {
+      if (ep->dataIso[0]) {
+        memcpy(ano, data, 4);
+        ano[4] = 0;
+      } else {
+        size_t n = strlen(data);
+        memcpy(ano, data + n - 4, 4);
+        ano[4] = 0;
+      }
+    }
+    dur = ep->duracao;
+  }
+  if (ano[0] && dur[0]) snprintf(saida, tam, "%s \xc2\xb7 %s", ano, dur);
+  else if (ano[0]) snprintf(saida, tam, "%s", ano);
+  else if (dur[0]) snprintf(saida, tam, "%s", dur);
+  else {
+    const CatItem *c = cat_item(idxItem);
+    snprintf(saida, tam, "%s", c ? c->meta : "");
+  }
+}
+
+static void metaComGenero(char *saida, size_t tam, const char *meta, const char *genero) {
+  const char *gen = genero ? genero : "";
+  const char *sep = strstr(gen, " \xc2\xb7 ");
+  const char *meio;
+  if (sep) gen = sep + 4;
+  if (!gen[0]) { snprintf(saida, tam, "%s", meta ? meta : ""); return; }
+  meio = meta ? strstr(meta, " \xc2\xb7 ") : NULL;
+  if (meio)
+    snprintf(saida, tam, "%.*s \xc2\xb7 %s \xc2\xb7 %s",
+             (int)(meio - meta), meta, gen, meio + 4);
+  else if (meta && meta[0]) snprintf(saida, tam, "%s \xc2\xb7 %s", meta, gen);
+  else snprintf(saida, tam, "%s", gen);
 }
 
 // PONTEIRO (#99): a ficha nao tem item focavel (o player para de registrar os
@@ -231,11 +317,20 @@ void pausao_desenhar(Uint32 agora, const PausaoCena *cena) {
 static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   const CatItem *c;
   float a = anim, y, sobe, alt = 0.0f, hSin = 0.0f, hMeta = 0.0f, lw = 0.0f, lh = 0.0f;
+  float escalaInfo = infoManual ? 1.15f : 1.20f;
+  float escalaLogo = infoManual ? 1.15f : 1.485f;
+  float alturaNotas = PAUSAO_NOTAS_H * escalaInfo;
+  float vaoNotas = PAUSAO_NOTAS_VAO * escalaInfo;
+  float entreNotas = 14.0f * escalaInfo;
+  float leadingSin = PAUSAO_LD_SIN * escalaInfo;
+  TxtEstilo estiloSin = infoManual ? TXT_DET_SIN : TXT_G28R;
   const char *marca, *sin;
+  char metaFicha[192], metaBase[192];
   GLuint logo = 0;
   TxtLinha lEp = { 0 };
   int temEp = 0, temCast, nCom, i;
   NotasPlano notas;
+  memset(&notas, 0, sizeof notas);
 
   if (a <= 0.004f) return;
   if (visivel) ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroFicha, NULL, 0, 0);
@@ -246,6 +341,9 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     idxItem = i; }
   c = cat_item(idxItem);
   if (!c) return;
+  if (epEp > 0) metaEpisodio(metaBase, sizeof metaBase);
+  else snprintf(metaBase, sizeof metaBase, "%s", c->meta);
+  metaComGenero(metaFicha, sizeof metaFicha, metaBase, c->genero);
 
   // --- VEUS: o degrade da esquerda (.78 -> 0 a 80%) e o leve de baixo, pelo
   // shader com dither. A arte continua viva a direita.
@@ -253,32 +351,39 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   gfx_veu_css((GfxRect){ 0, NV_TELA_H - 300.0f, NV_TELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a);
 
   // --- A PILULA DA ILHA diz "Pausado" (hora e "termina as" vem do player) ----
-  { PlrIlhaPedido p;
+  if (!infoManual) {
+    PlrIlhaPedido p;
     memset(&p, 0, sizeof p);
     p.icone = "pl_pause-f"; p.texto = i18n("Pausado");
-    plrilha_pedir(&p); }
+    p.semFundoArte = 1;
+    plrilha_pedir(&p);
+  }
 
   // --- FICHA: medida antes, ancorada na base -----------------------------------
   marca = artehero_logo_sessao(c);
-  logo = marca ? tex_obter_larg_qualquer(marca, 420) : 0;
+  logo = marca ? tex_obter_larg_qualquer(marca, (int)(420.0f * escalaLogo + 0.5f)) : 0;
   if (logo) {
     float ar = tex_aspecto(marca);
-    lw = 420.0f; lh = ar > 0.0f ? lw / ar : 120.0f;
-    if (lh > 120.0f) { lh = 120.0f; lw = lh * ar; }
-  } else lh = (float)txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, PAUSAO_LARG).h;
-  alt = 18.0f + 18.0f + lh;                         // kicker + vao + logo
+    lw = 420.0f * escalaLogo; lh = ar > 0.0f ? lw / ar : 120.0f * escalaLogo;
+    if (lh > 120.0f * escalaLogo) { lh = 120.0f * escalaLogo; lw = lh * ar; }
+  } else lh = (float)txt_linha_corta(infoManual ? TXT_G64B : TXT_TITULO2,
+                                      c->titulo, 255, 255, 255, 255, PAUSAO_LARG).h;
+  alt = lh;
   if (epLinha[0]) {
-    lEp = txt_linha_corta(TXT_G30B, epLinha, 243, 242, 239, 255, PAUSAO_LARG);
+    lEp = txt_linha_corta(infoManual ? TXT_G34B : TXT_ILHA_PERGUNTA,
+                          epLinha, 243, 242, 239, 255, PAUSAO_LARG);
     temEp = 1;
-    alt += 20.0f + (float)lEp.h;
+    alt += 20.0f * escalaInfo + (float)lEp.h;
   }
-  if (c->meta[0]) { hMeta = 25.0f; alt += 12.0f + hMeta; }
+  if (metaFicha[0]) { hMeta = 25.0f * escalaInfo; alt += 12.0f * escalaInfo + hMeta; }
+  notasui_escala_linha(escalaInfo);
   { int f, cru[EX_NFONTES];
     unsigned char querer[EX_NFONTES];
     float disp = PAUSAO_LARG;
     memset(cru, 0, sizeof cru);
     for (f = 0; f < EX_NFONTES; f++)
-      querer[f] = epEp > 0 ? ajustes_nota_episodio(f) : ajustes_nota_titulo(f);
+      querer[f] = f == EX_IMDB ? 0 :
+                  epEp > 0 ? ajustes_nota_episodio(f) : ajustes_nota_titulo(f);
     if (!ajustes_pausa_notas()) {
       /* desligado nas Opcoes: sem fileira, sem pedido */
     } else if (epEp > 0) {
@@ -306,17 +411,17 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
     do {
       notasui_planejar(&notas, cru, disp, 0.0f, querer);
       disp -= 16.0f;
-    } while (notas.n > 0 && notasui_plano_largura(&notas, PAUSAO_NOTAS_VAO) > PAUSAO_LARG);
+    } while (notas.n > 0 && notasui_plano_largura(&notas, vaoNotas) > PAUSAO_LARG);
     notasui_modo_icone(0);
-    if (notas.n > 0) alt += 14.0f + PAUSAO_NOTAS_H; }
+    if (notas.n > 0) alt += entreNotas + alturaNotas; }
   sin = epSinopse[0] ? epSinopse : c->sinopse;
   if (sin[0]) {
-    hSin = sinopse_bloco_corta(TXT_DET_META2, sin, 0, 0, 0, -1.0f, 0.0f,
-                           PAUSAO_LARG, PAUSAO_LD_SIN, 0.0f, PAUSAO_SIN_LINHAS);
-    alt += 16.0f + hSin;
+    hSin = sinopse_bloco_corta(estiloSin, sin, 0, 0, 0, -1.0f, 0.0f,
+                           PAUSAO_LARG, leadingSin, 0.0f, PAUSAO_SIN_LINHAS);
+    alt += 16.0f * escalaInfo + hSin;
   }
-  temCast = c->nElenco > 0 && ajustes_pausa_elenco();
-  nCom = comProntos ? pausacom_n() : 0;
+  temCast = !infoManual && c->nElenco > 0 && ajustes_pausa_elenco();
+  nCom = !infoManual && comProntos ? pausacom_n() : 0;
   if (nCom > 0) alt += 16.0f + PAUSAO_COM_H;
   if (temCast) alt += 28.0f + 18.0f + 14.0f + PAUSAO_CARTA_H;
   // Escala de interface/texto grande encolhe a tela virtual (escala.h): a ficha
@@ -329,26 +434,30 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   sobe = (1.0f - a) * 24.0f;
   y = NV_TELA_H - PAUSAO_BASE - alt + sobe;
 
-  plrui_kicker("Você está assistindo", PAUSAO_X, y, 243, 242, 239, a * 0.62f);
-  y += 18.0f + 18.0f;
   if (logo) {
     gfx_rect((GfxRect){ PAUSAO_X, y, lw, lh }, logo,
              tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, a);
-  } else txt_desenhar_alpha(txt_linha_corta(TXT_TITULO2, c->titulo, 255, 255, 255, 255, PAUSAO_LARG), PAUSAO_X, y, a);
+  } else txt_desenhar_alpha(txt_linha_corta(infoManual ? TXT_G64B : TXT_TITULO2,
+                                             c->titulo, 255, 255, 255, 255, PAUSAO_LARG), PAUSAO_X, y, a);
   y += lh;
-  if (temEp) { y += 20.0f; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
-  if (hMeta > 0.0f) { y += 12.0f; metaPontos(c->meta, PAUSAO_X, y, PAUSAO_LARG, a); y += hMeta; }
-  if (notas.n > 0) {
-    y += 14.0f;
-    notasui_modo_icone(1);
-    notasui_desenhar_linha_vao(&notas, PAUSAO_X, y + PAUSAO_NOTAS_H * 0.5f, PAUSAO_NOTAS_VAO, a);
-    notasui_modo_icone(0);
-    y += PAUSAO_NOTAS_H;
+  if (temEp) { y += 20.0f * escalaInfo; txt_desenhar_alpha(lEp, PAUSAO_X, y, a); y += lEp.h; }
+  if (hMeta > 0.0f) {
+    y += 12.0f * escalaInfo;
+    metaPontos(metaFicha, PAUSAO_X, y, PAUSAO_LARG, escalaInfo, a);
+    y += hMeta;
   }
+  if (notas.n > 0) {
+    y += entreNotas;
+    notasui_modo_icone(1);
+    notasui_desenhar_linha_vao(&notas, PAUSAO_X, y + alturaNotas * 0.5f, vaoNotas, a);
+    notasui_modo_icone(0);
+    y += alturaNotas;
+  }
+  notasui_escala_linha(1.0f);
   if (hSin > 0.0f) {
-    y += 16.0f;
-    sinopse_bloco_corta(TXT_DET_META2, sin, 243, 242, 239, PAUSAO_X, y, PAUSAO_LARG,
-                    PAUSAO_LD_SIN, a * 0.78f, PAUSAO_SIN_LINHAS);
+    y += 16.0f * escalaInfo;
+    sinopse_bloco_corta(estiloSin, sin, 243, 242, 239, PAUSAO_X, y, PAUSAO_LARG,
+                    leadingSin, a * 0.78f, PAUSAO_SIN_LINHAS);
     y += hSin;
   }
 
@@ -450,16 +559,17 @@ static void pausao_desenharCorpo_(Uint32 agora, const PausaoCena *cena) {
   }
 
   // --- BARRA: a MESMA do OSD, com o tempo acima dela a direita -----------------
-  if (cena && cena->dur > 0.0f) {
+  if (!infoManual && cena && cena->dur > 0.0f) {
     char t1[24], t2[32], d[24];
     plrui_tempo(t1, sizeof t1, cena->pos);
     plrui_tempo(d, sizeof d, cena->dur);
     snprintf(t2, sizeof t2, "/ %s", d);
-    plrui_barra(PAUSAO_X, PAUSAO_BARRA_Y, NV_TELA_W - 2.0f * PAUSAO_X, cena->pos / cena->dur, 0.0f, 0, NULL, 0, a);
+    plrui_barra_osd(PAUSAO_X, PAUSAO_BARRA_Y, NV_TELA_W - 2.0f * PAUSAO_X,
+                    cena->pos / cena->dur, 0.0f, 0, NULL, 0, a);
     { TxtLinha l2 = txt_linha(TXT_ILHA_NOME, t2, 243, 242, 239, 128);
       TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 243, 242, 239, 235);
       float xr = NV_TELA_W - PAUSAO_X - l2.w;
-      float timeY = telefoneui_ativo() ? PAUSAO_BARRA_Y - 52.0f : 938.0f;
+      float timeY = PAUSAO_BARRA_Y - (float)l1.h - 12.0f;
       txt_desenhar_alpha(l2, xr, timeY, a);
       txt_desenhar_alpha(l1, xr - 8.0f - l1.w, timeY, a); }
   }

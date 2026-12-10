@@ -331,8 +331,9 @@ const VideoLegendaEstilo *player_leg_estilo_padrao(void);
 //
 // "Restaurar padrao" LIMPA a marca (PLR_LEG_NADA): voltar ao padrao e dizer
 // "quero o comportamento normal do app", e o normal do app e respeitar o
-// arquivo. Authored ASS overrides only the marked fields; size remains a
-// proportional libass scale. These bits match PLAIN_ASS_* in plainass.h.
+// arquivo. Authored ASS overrides only the marked fields; subtitles use SF Pro
+// Semibold or the real Bold face. Size remains a proportional scale.
+// The legacy font bit remains persisted but no longer selects a family.
 #define PLR_LEG_NADA  0
 #define PLR_LEG_COR   1
 #define PLR_LEG_FONTE 2
@@ -341,6 +342,7 @@ const VideoLegendaEstilo *player_leg_estilo_padrao(void);
 #define PLR_LEG_FUNDO 16
 #define PLR_LEG_POSICAO 32
 #define PLR_LEG_NEGRITO 64
+#define PLR_LEG_TAMANHO 128
 void player_leg_estilo_tocou(int campos);  // PLR_LEG_NADA zera
 int  player_leg_estilo_tocado(int campo);
 // Diretorio de DADOS (nao de arte) onde art/player.txt e gravado. Chamada por
@@ -348,6 +350,10 @@ int  player_leg_estilo_tocado(int campo);
 // pasta de arte, que a TV nao trata como persistente. Ver a nota em
 // prefsArquivo (player.c).
 void player_dir(const char *dir);
+// Diretorio somente-leitura dos assets empacotados usados pelo player.
+void player_recursos_dir(const char *dir);
+// Camada final do GIF de abertura; chamada após a ilha e as folhas do player.
+void player_desenhar_loader_abertura(void);
 
 #ifdef NV_SHOT_HOOKS
 // Capturas (tests/player_glass_shot.c): estado de tela sem pipeline.

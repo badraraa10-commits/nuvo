@@ -6,10 +6,8 @@
 #include <stddef.h>
 #include "gl_compat.h"
 
-// Escala do tvOS. Cada estilo carrega tamanho E peso: no aparelho a diferenca
-// entre um titulo e um subtitulo vem tanto do peso quanto do corpo, e usar um
-// peso so achata a hierarquia inteira — foi o que deixava a tela com cara de
-// "tudo do mesmo tamanho, uns maiores".
+// Escala de tamanhos e pesos do tvOS. Cada estilo usa a face SF Pro Display
+// correspondente, preservando o tamanho, a cor e o layout.
 typedef enum {
   TXT_TITULO1, TXT_TITULO2, TXT_TITULO3, TXT_HEADLINE,
   TXT_BODY, TXT_CALLOUT, TXT_CAPTION, TXT_CAPTION2, TXT_MINI,
@@ -66,7 +64,7 @@ typedef enum {
   TXT_ILHA_HORA,     // quando          15 / 400  ("há 15 min")
   TXT_ILHA_INICIAL,  // .av             20 / 700  (inicial no disco de 52)
   // Spotlight e menu do cartaz (mockup telas 6 e 7): o nome numa linha de
-  // resultado (22/600, em Bold: a Inter embarcada nao tem 600), a meta do
+  // resultado (22/600, em Bold por contraste optico), a meta do
   // melhor resultado (19/400), o genero (17/400) e o apoio das linhas (16/400).
   TXT_ILHA_ITEM, TXT_ILHA_META, TXT_ILHA_GENERO, TXT_ILHA_APOIO,
   // A CONFIRMACAO da ilha (mockup tela 7): a pergunta em 36/700 e o texto
@@ -82,7 +80,7 @@ typedef enum {
   // 20/500, chip Ligado 17/600, titulo do inspetor 32/700, tecla 14/700,
   // estado 18/400, caixa alta 13/700, e os corpos minusculos da home em
   // miniatura (9) e os numeros grandes dos paineis. ABAIXO DE ~24 px O CORPO E
-  // O DO MOCKUP + ~8%: a InterDisplay embarcada e mais estreita que a Inter do
+  // O DO MOCKUP + ~8%: a SF Pro Display embarcada e mais estreita que a Inter do
   // navegador (DESIGN.md §4: meca largura) — "Estilo, fileiras..." em 19 px
   // media 399 px contra 442 no mockup.
   TXT_AJ_ITEM, TXT_AJ_ROTULO, TXT_AJ_VALOR, TXT_AJ_CHIP, TXT_AJ_INSP,
@@ -109,12 +107,9 @@ typedef enum {
   TXT_G30B,   // "T1 E3" do OSD                   30 / 600
   TXT_G30M,   // "· The Head" do OSD              30 / 500
   TXT_G52B,   // programa no OSD do canal         52 / 700
-  // REGISTRO DO APP NO GLASS UI (logs-mockup.html, 03/10). TXT_MONO* sao a
-  // JetBrains Mono embarcada (fonts/JetBrainsMonoNL-*.ttf, a variante SEM ligaduras: o "->" do log tem de sair como dois caracteres): SO as linhas do log
-  // e o que a pessoa digita/le como codigo usam. Sem o arquivo, caem na fonte
-  // da interface. Os corpos sao os do CSS: a mono e a mesma fonte do mockup,
-  // entao nao leva o +8% da InterDisplay. TXT_LOG* sao os corpos Inter que a
-  // escala acima nao tinha. No FIM do enum, como manda o TXT_RANK_GRANDE.
+  // REGISTRO DO APP NO GLASS UI (logs-mockup.html, 03/10). TXT_MONO* mantém
+  // IDs legados, mas agora usam as faces SF Pro Display de peso correspondente.
+  // TXT_LOG* são os demais corpos SF Pro da tela de registro.
   TXT_MONO18,   // linha do log (.lgl)              18 / 400
   TXT_MONO18B,  // numero da linha "quadros"        18 / 600
   TXT_MONO16,   // area do log (.ar 15,5/500), host 16 / 400
@@ -133,10 +128,10 @@ typedef enum {
   // como manda o comentario do TXT_RANK_GRANDE.
   TXT_NOV_TITULO,   // .c-tit do cartao de novidades  50 / 700
   TXT_G28R,   // "Você está na" do cartao da atualizacao (mockup 26/400; a
-              // InterDisplay e ~9% mais estreita que a Inter do navegador)
+              // SF Pro Display e ~9% mais estreita que a Inter do navegador)
   // AJUSTES V2 (ajustes-v2.html, aprovado em 03/10): o menu grande, a lista
   // de 96 px e o inspetor de 40/26. Corpos medidos contra o mockup (a
-  // InterDisplay e mais estreita que a Inter do navegador). No FIM do enum.
+  // SF Pro Display e mais estreita que a Inter do navegador). No FIM do enum.
   TXT_V2_MENU,     // rotulo do menu de categorias (36/500)
   TXT_V2_MENU_B,   // rotulo da categoria aberta/em foco (36/600)
   TXT_V2_26,       // descricao, sub, meta, dicas grandes (24/400)
@@ -164,7 +159,7 @@ typedef enum {
   // GUIA DA 2.0 (novidades20.c): "Nuvio 2.0" do hero (mockup 120/800) e o
   // negrito das frases dos capitulos (24/600, par do TXT_V2_24).
   TXT_W20_HERO, TXT_W20_24B,
-  TXT_DESC_HORA,   // relogio da tela de descanso (230, Montserrat ExtraLight; so digitos e ':')
+  TXT_DESC_HORA,   // relógio da tela de descanso (230, SF Pro Display Light)
   // AJUSTES 2.0.3 (mockup v3, aprovado em 07/10): os corpos do mockup a 1920 com
   // os Ajustes no padrao de 80% (corpo = px do mockup / 0,8). No FIM do enum.
   TXT_V3_NOME,     // nome do cartao de categoria (33 / 700 no mockup)
@@ -203,6 +198,17 @@ typedef enum {
   TXT_MUS_TIT, TXT_MUS_ART, TXT_MUS_TRACK, TXT_MUS_KICK, TXT_MUS_17, TXT_MUS_16,
   TXT_HERO_META_G,  // hero info Grande, 24/500
   TXT_HERO_META_GG, // hero info Muito grande, 27/500
+  TXT_G25B,         // etiquetas do OSD                        25 / 600
+  TXT_G25M,         // tempo do OSD e nome da série            25 / 500
+  TXT_G29M,         // título de série ampliado no OSD         29 / 500
+  TXT_G34B,         // episódio ampliado na ficha de Info      34 / 600
+  TXT_G26R,         // valor de nota ampliado na ficha de Info  26 / 400
+  TXT_G64B,         // título alternativo quando Info não tem logo 64 / 700
+  TXT_G23M,         // tempos do OSD reduzidos                      23 / 500
+  TXT_G28M,         // título da série do OSD reduzido              28 / 500
+  TXT_G53B,         // episódio do OSD reduzido                     53 / 700
+  TXT_G58B,         // título do episódio do OSD ampliado            58 / 700
+  TXT_G62B,         // título de filme do OSD ampliado               62 / 700
   TXT_NFONTES
 } TxtEstilo;
 
@@ -233,10 +239,9 @@ typedef enum {
 
 extern const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N];
 
-// A interface e a legenda mantem preferencias independentes. A familia da
-// interface afeta somente txt_linha()/os blocos e invalida as texturas de
-// texto quando muda; chamadas txt_linha_familia continuam usando a familia
-// que o chamador escolheu para a legenda.
+// A interface usa SF Pro Display em todos os estilos; o argumento legado é
+// ignorado para migrar preferências antigas sem trocar a família da UI.
+// Chamadas txt_linha_familia continuam usando a família explícita da legenda.
 void txt_definir_fonte_interface(TxtFamilia familia);
 TxtFamilia txt_fonte_interface(void);
 // Aviso de memoria: esvazia a grade de linhas rasterizadas (texturas de texto),
@@ -245,7 +250,8 @@ void txt_aliviar(void);
 // CORPO E PESO de um estilo, para teste e diagnostico (o desenho nao usa).
 void txt_estilo_medidas(TxtEstilo estilo, int *corpo, int *peso);
 // Que fonte desenharia a linha `s` no estilo dado, em texto ("principal",
-// "inter", "reserva:CJK:/caminho"). Para teste e diagnostico; NULL = nenhuma.
+// "sfpro", "sfpro-semibold", "reserva:CJK:/caminho"). Para teste e diagnostico;
+// NULL = nenhuma.
 // Linha de legenda ja quebrada -> ordem visual, arabe moldado so se a fonte tem
 // as formas de apresentacao (bidi.c). Devolve como bidi_visual_utf8.
 int txt_bidi_legenda(TxtFamilia familia, TxtEstilo estilo, const char *in, char *out, size_t tam);
@@ -320,31 +326,28 @@ TxtLinha txt_linha_corta_enfase(TxtEstilo estilo, const char *s, int r, int g,
 // Desenha no canto superior esquerdo (x,y).
 void txt_desenhar(TxtLinha l, float x, float y);
 void txt_desenhar_alpha(TxtLinha l, float x, float y, float alpha);
+void txt_desenhar_alpha_escala(TxtLinha l, float x, float y, float alpha, float escala);
 void txt_desenhar_peso(TxtLinha l, float x, float y, float alpha, float peso);
 // Borda da legenda (b = textura na cor da borda): 1 = contorno opaco nas 8
-// direcoes, 2 = sombra deslocada. Desenhar ANTES do texto.
+// direcoes, 2 = halo centrado. Desenhar ANTES do texto.
 void txt_desenhar_borda(TxtLinha b, float x, float y, int borda, float alpha);
+void txt_desenhar_borda_escala(TxtLinha b, float x, float y, int borda,
+                               float alpha, float escala);
+void txt_desenhar_sombra_escala(TxtLinha b, float x, float y, float alpha, float escala);
 // Multiplica so o RGB da textura (0..1); preserva o alpha e o encaixe no pixel.
 void txt_desenhar_tom(TxtLinha l, float x, float y, float cr, float cg, float cb, float alpha);
 
-// Desenha com ESPACAMENTO entre letras (tracking) e devolve a largura total.
-// SDL_ttf nao tem tracking, e o titulo da pagina do tvOS depende dele: sem o
-// espacamento largo o mesmo texto em maiusculas fica com cara de grito, nao de
-// cabecalho. Passe x = -1 para so medir, sem desenhar.
+// Compatibilidade com call sites antigos. O texto inteiro e renderizado como
+// uma linha normal, preservando kerning e shaping; `tracking` nao e aplicado.
+// Passe x = -1 para so medir, sem desenhar.
 float txt_tracking(TxtEstilo estilo, const char *s, int r, int g, int b,
                    float x, float y, float alpha, float tracking);
 
-// TEXTO VIVO: desenha `s` glifo a glifo, cada caractere uma linha de UMA letra
-// rasterizada em BRANCO e tintada na hora (o GFX_TEXTO pega a cor no uniforme,
-// nao no RGB da textura). Para o texto que muda com o relogio da cena — tempo
-// do seek, percentuais, o IP sendo digitado: um valor novo reusa glifos que ja
-// estao no cache em vez de rasterizar + subir uma textura nova (~2,4 ms na C9,
-// medido) no meio da rolagem. Perde o kerning ENTRE caracteres, o que nao
-// aparece em digitos e selos curtos; frase com palavra vai em txt_linha.
+// Compatibilidade com call sites antigos para texto dinamico. Rasteriza a linha
+// inteira e a tinta via uniforme do GFX, preservando o kerning entre caracteres.
 void txt_glifos(TxtEstilo estilo, const char *s, int r, int g, int b,
                 float x, float y, float alpha);
-// A largura do que txt_glifos desenharia, SEM desenhar: quem centra o texto
-// vivo tem de medir do mesmo jeito que desenha.
+// Largura natural da linha que txt_glifos desenharia.
 float txt_glifos_largura(TxtEstilo estilo, const char *s);
 
 // Desenha texto QUEBRADO em linhas que cabem em `larg`, devolvendo a altura

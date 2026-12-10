@@ -1142,17 +1142,20 @@ static void aj2EditorEscolha(GfxRect m) {
 #endif
         ponteiro_alvo(r.x, r.y, r.w, r.h, ac, ativar, i, 0);
     }
-    if (foco) ajFocoLinha(r, 28, 1, 1);
+    if (foco) gfx_cor(r, 28.0f / r.h, 1, 1, 1, 1);
     if(uxOp==AJ_GUIA_CATEGORIAS && i<uxNCategorias) {
       // A dedicated trailing checkbox cannot overlap the two text lines.
       float textoX=r.x+30,limite=fmaxf(1,r.w-104);
       TxtLinha nome=ajTxtC(TXT_V2_ROT,t,limite);
-      TxtLinha conta=ajTxtC(TXT_V2_24,uxCategorias[i].conta,limite);
+      TxtLinha conta=foco
+        ? txt_linha_corta(TXT_V2_24,uxCategorias[i].conta,72,72,72,255,limite)
+        : ajTxtC(TXT_V2_24,uxCategorias[i].conta,limite);
       float yy=r.y+(r.h-nome.h-conta.h-4)*0.5f;
+      if (foco) nome = txt_linha_corta(TXT_V2_ROT, t, 0, 0, 0, 255, limite);
       txt_desenhar_alpha(nome,textoX,yy,foco?1.0f:0.88f);
       txt_desenhar_alpha(conta,textoX,yy+nome.h+4,0.55f);
       GfxRect box={r.x+r.w-56,r.y+(r.h-26)*0.5f,26,26};
-      gfx_anel_fora(box,0.18f,0,2,0.65f,0.67f,0.72f,0.75f);
+      gfx_anel_fora(box,0.18f,0,2,foco?0.0f:0.65f,foco?0.0f:0.67f,foco?0.0f:0.72f,0.75f);
       if(uxCategorias[i].oculta) {
         float ar,ag,ab;ajustes_acento(&ar,&ag,&ab);
         gfx_cor(box,0.18f,ar,ag,ab,1);
@@ -1161,7 +1164,9 @@ static void aj2EditorEscolha(GfxRect m) {
       y+=passo;continue;
     }
     fv = marcaDoValor(uxOp, o->valores && i < o->n ? o->valores[i] : NULL);
-    if (fv >= 0) marca_formato((FormatoMarca)fv, r.x + 30, r.y + 26, 44, 1, 1, 1, foco ? 0.9f : 0.6f);
+    if (fv >= 0) marca_formato((FormatoMarca)fv, r.x + 30, r.y + 26, 44,
+                               foco ? 0 : 1, foco ? 0 : 1, foco ? 0 : 1,
+                               foco ? 1.0f : 0.6f);
     else {
       float textoX = r.x + 30;
       if (uxOp == AJ_ICONE_APP) {
@@ -1173,7 +1178,9 @@ static void aj2EditorEscolha(GfxRect m) {
         textoX = r.x + 110;
       }
       int indisp = uxOp == AJ_TEX_MB && texAcima(i);
-      TxtLinha l = ajTxtC(TXT_V2_ROT, t, lw - 210 - (textoX - r.x));
+      TxtLinha l = foco
+        ? txt_linha_corta(TXT_V2_ROT, t, 0, 0, 0, 255, lw - 210 - (textoX - r.x))
+        : ajTxtC(TXT_V2_ROT, t, lw - 210 - (textoX - r.x));
       txt_desenhar_alpha(l, textoX, r.y + (96 - l.h) * 0.5f, indisp ? 0.4f : foco ? 1.0f : 0.88f);
       if (indisp) {
         char mot[96];
@@ -1186,10 +1193,13 @@ static void aj2EditorEscolha(GfxRect m) {
       }
     }
     if (uxOp!=AJ_GUIA_CATEGORIAS && i == uxOriginal && uxOp!=AJ_IPTV_ACOES && uxOp!=AJ_IPTV_EXCLUIR && (!ajIptvGerenciador(uxOp) || ajIptvDoTipo(ajIptvTipo(uxOp),i)==iptv_conta_indice())) {
-      TxtLinha s = ajTxt(TXT_V2_28, "Salvo");
+      TxtLinha s = foco ? txt_linha(TXT_V2_28, "Salvo", 0, 0, 0, 255)
+                        : ajTxt(TXT_V2_28, "Salvo");
       float sx = r.x + r.w - 30 - s.w;
       txt_desenhar_alpha(s, sx, r.y + (96 - s.h) * 0.5f, 0.55f);
-      ajIcone("aj_check", sx - 12 - 26, r.y + 35, 26, 0.55f);
+      if (foco)
+        gfx_icone((GfxRect){ sx - 12 - 26, r.y + 35, 26, 26 }, "aj_check", 0, 0, 0, 0.55f);
+      else ajIcone("aj_check", sx - 12 - 26, r.y + 35, 26, 0.55f);
     }
     y += passo;
   }
@@ -1206,7 +1216,7 @@ static int aj2EditorPainel(void) {
 }
 static void aj2DesenharEditor(void) {
   GfxRect m = aj2EditorR();
-  ajIlhaMiolo(m, 40, 0.88f);
+  gfx_cor(m, 40.0f / m.h, 0, 0, 0, 0.50f);
   if (OPCOES[uxOp].tipo == OP_NUMERO) aj2EditorNumero(m);
   else aj2EditorEscolha(m);
 }
@@ -2300,4 +2310,3 @@ static void ajGraficoMemoria(const long *hist, int nh, long teto, float x, float
 #ifdef AJUSTES_TESTE
 void ajustes_teste_mem_fixa(int liga) { ajMemFixa = liga; }
 #endif
-

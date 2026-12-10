@@ -16,6 +16,6 @@ cc "${sources[@]}" tests/text_familias.c -Isrc -o ${TMPDIR:-/tmp}/nuvio-text-fam
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/minimo/fonts" "$tmp/dados"
-cp deploy/app/fonts/InterDisplay-{Regular,Medium,Bold}.ttf "$tmp/minimo/fonts/"
+cp deploy/app/fonts/SFProDisplay-{Light,Regular,Semibold,Bold}.ttf "$tmp/minimo/fonts/"
 NUVIO_DADOS="$tmp/dados" ${TMPDIR:-/tmp}/nuvio-text-familias \
   "$prefix" "$tmp/minimo"

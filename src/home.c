@@ -200,6 +200,105 @@ static int fileiraItemIndice(const Fileira *f, int coluna) {
   return f->usaItens ? f->itens[coluna] : f->ini + coluna;
 }
 
+#define HOME_NAO_INTERESSA_MAX 256
+static char naoInteressa[HOME_NAO_INTERESSA_MAX][64];
+static int nNaoInteressa, naoInteressaPerfil = -1;
+static unsigned naoInteressaRev;
+
+static void naoInteressaCarregar(void) {
+  int perfil = perfis_ativo();
+  char nome[64], *b, *p;
+  if (perfil == naoInteressaPerfil) return;
+  nNaoInteressa = 0;
+  naoInteressaPerfil = perfil;
+  naoInteressaRev++;
+  snprintf(nome, sizeof nome, "home-nao-interessar-p%d.txt", perfil);
+  b = dados_ler(nome);
+  if (!b) return;
+  p = b;
+  while (*p && nNaoInteressa < HOME_NAO_INTERESSA_MAX) {
+    char *fim = strchr(p, '\n');
+    size_t n = fim ? (size_t)(fim - p) : strlen(p);
+    if (n > 0 && n < sizeof naoInteressa[0]) {
+      memcpy(naoInteressa[nNaoInteressa], p, n);
+      naoInteressa[nNaoInteressa][n] = 0;
+      nNaoInteressa++;
+    }
+    if (!fim) break;
+    p = fim + 1;
+  }
+  free(b);
+}
+
+static int naoInteressaTem(const char *imdb) {
+  int i;
+  if (!imdb || !imdb[0]) return 0;
+  naoInteressaCarregar();
+  for (i = 0; i < nNaoInteressa; i++)
+    if (!strcmp(naoInteressa[i], imdb)) return 1;
+  return 0;
+}
+
+static int naoInteressaSalvar(const char *chave) {
+  char nome[64], texto[HOME_NAO_INTERESSA_MAX * 65];
+  int i;
+  size_t usados = 0;
+  if (!chave || !chave[0] || strlen(chave) >= sizeof naoInteressa[0]) return 0;
+  naoInteressaCarregar();
+  if (naoInteressaTem(chave)) return 1;
+  if (nNaoInteressa >= HOME_NAO_INTERESSA_MAX) return 0;
+  snprintf(naoInteressa[nNaoInteressa++], sizeof naoInteressa[0], "%s", chave);
+  for (i = 0; i < nNaoInteressa; i++) {
+    int n = snprintf(texto + usados, sizeof texto - usados, "%s\n", naoInteressa[i]);
+    if (n < 0 || (size_t)n >= sizeof texto - usados) { nNaoInteressa--; return 0; }
+    usados += (size_t)n;
+  }
+  snprintf(nome, sizeof nome, "home-nao-interessar-p%d.txt", naoInteressaPerfil);
+  if (!dados_gravar(nome, texto)) { nNaoInteressa--; return 0; }
+  naoInteressaRev++;
+  return 1;
+}
+
+int home_nao_interessar(const char *imdb) {
+  return naoInteressaSalvar(imdb);
+}
+
+int home_nao_recomendar_canal(const char *channelId) {
+  char chave[sizeof naoInteressa[0]];
+  if (!channelId || !channelId[0] ||
+      strlen(channelId) + sizeof "channel:" > sizeof chave) return 0;
+  snprintf(chave, sizeof chave, "channel:%s", channelId);
+  return naoInteressaSalvar(chave);
+}
+
+static int naoInteressaCanalTem(const char *channelId) {
+  char chave[sizeof naoInteressa[0]];
+  if (!channelId || !channelId[0] ||
+      strlen(channelId) + sizeof "channel:" > sizeof chave) return 0;
+  snprintf(chave, sizeof chave, "channel:%s", channelId);
+  return naoInteressaTem(chave);
+}
+
+static void filtrarNaoInteressados(Fileira *f) {
+  int vis[MAX_CARDS], n = 0, c, removidos = 0;
+  if (!f || f->tipo == FILEIRA_SOCIAL || f->n < 1) return;
+  for (c = 0; c < f->n && c < MAX_CARDS; c++) {
+    int idx = fileiraItemIndice(f, c);
+    const CatItem *it = idx >= 0 ? cat_item(idx) : NULL;
+    if (it && (naoInteressaTem(it->imdb) ||
+               naoInteressaCanalTem(it->channelId))) {
+      removidos++;
+      continue;
+    }
+    if (idx >= 0) vis[n++] = idx;
+  }
+  if (!removidos) return;
+  memcpy(f->itens, vis, sizeof(int) * (size_t)n);
+  f->usaItens = 1;
+  f->n = n;
+  if (!n) f->verTudo = 0;
+}
+
 // #366: somente a descoberta muda. O catalogo, as listas e o historico
 // continuam inteiros; os indices visiveis conservam a ordem do provedor.
 static int filmeVistoOculto(const CatItem *item) {
@@ -2939,6 +3038,7 @@ static int heroiCuradoriaIndice(void) {
 
 static void sincronizarFileiras(void) {
   desc_ocultar_vistos_atualizar();
+  naoInteressaCarregar();
   int nCat = cat_n_fileiras(), r, destino = 0;
   int assin = assinaturaPrefs();
   // #392: reservas expiram em 30 s, mesmo sem nova resposta da rede.
@@ -2966,7 +3066,7 @@ static void sincronizarFileiras(void) {
   // direto (cat_revisao); cat_revisao e bumpado em cat_definir_tudo,
   // cat_trocar_continuar E cat_republicar_fileiras, cobrindo todo caminho
   // que troca fils[].
-  static unsigned ultCatRev, ultFilRev, ultColRev, ultFilLim, ultCwoRev, ultOrdemRev, ultRetRev, ultItensRev, ultCurRev;
+  static unsigned ultCatRev, ultFilRev, ultColRev, ultFilLim, ultCwoRev, ultOrdemRev, ultRetRev, ultItensRev, ultCurRev, ultNaoInteressaRev;
   unsigned catRev = cat_revisao(), filRev = fil_revisao();
   unsigned itensRev = ajustes_ocultar_filmes_vistos() || ajustes_bib_home() ? cat_revisao_itens() : 0;
   int filLim = fil_limite();
@@ -2982,12 +3082,13 @@ static void sincronizarFileiras(void) {
   if (nCat == filsAplicadas && assin == prefsAplicadas &&
       catRev == ultCatRev && filRev == ultFilRev && itensRev == ultItensRev &&
       colRev == ultColRev && ordemRev == ultOrdemRev &&
+      naoInteressaRev == ultNaoInteressaRev &&
       filLim == ultFilLim && cwoRev == ultCwoRev &&
       retomarAplicada == retomarRev && cw_retido_rev() == ultRetRev &&
       curRev == ultCurRev &&
       ultCatRev) {   // ultCatRev=0: primeira chamada, cai no hash
     ultFilRev = filRev; ultColRev = colRev; ultFilLim = (unsigned)filLim;
-    ultCurRev = curRev;
+    ultCurRev = curRev; ultNaoInteressaRev = naoInteressaRev;
     return;
   }
   // Local group visibility changes also change which source rows are wrapped.
@@ -3001,7 +3102,9 @@ static void sincronizarFileiras(void) {
   ultOrdemRev = ordemRev;
   ultRetRev = cw_retido_rev();
   ultCurRev = curRev;
+  ultNaoInteressaRev = naoInteressaRev;
   unsigned revisao = 2166136261u;
+  revisao = (revisao ^ naoInteressaRev) * 16777619u;
   revisao = (revisao ^ itensRev) * 16777619u;
   revisao = (revisao ^ (unsigned)reservaEstado) * 16777619u;
   // A escolha LOCAL de fileiras entra na mesma assinatura do catalogo: ordem,
@@ -3148,6 +3251,7 @@ static void sincronizarFileiras(void) {
       }
       if (nProxHome || tirou) { cw->usaItens = 1; cw->n = nm; }
     }
+    filtrarNaoInteressados(&fileiras[destino]);
     snprintf(fileiras[destino].chave, sizeof fileiras[destino].chave,
              "%s", cf->chave);
     destino++;

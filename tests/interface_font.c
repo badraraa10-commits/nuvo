@@ -15,9 +15,17 @@ static void importar(const char *dir, const char *font) {
 }
 static void verificar(TxtEstilo estilo, const char *s) {
   int size, peso, w, h;
+  static const char *const SF_PRO[5] = {
+    "deploy/app/fonts/SFProDisplay-Light.ttf",
+    "deploy/app/fonts/SFProDisplay-Regular.ttf",
+    "deploy/app/fonts/SFProDisplay-Medium.ttf",
+    "deploy/app/fonts/SFProDisplay-Semibold.ttf",
+    "deploy/app/fonts/SFProDisplay-Bold.ttf"
+  };
   txt_estilo_medidas(estilo, &size, &peso);
-  TTF_Font *face = TTF_OpenFont(legfontes_caminho(LEGFONTE_INTERFACE), size); assert(face);
-  if (peso == 2) TTF_SetFontStyle(face, TTF_STYLE_BOLD);
+  assert(peso >= 0 && peso < 5);
+  TTF_Font *face = TTF_OpenFont(SF_PRO[peso], size); assert(face);
+  TTF_SetFontHinting(face, TTF_HINTING_LIGHT);
   assert(!TTF_SizeUTF8(face, s, &w, &h)); TTF_CloseFont(face);
   txt_novo_quadro();
   assert(txt_largura(estilo, s) == w);
@@ -45,12 +53,44 @@ int main(int argc, char **argv) {
   gfx_tamanho_alvo(1920, 1080); assert(gfx_iniciar());
   assert(txt_iniciar("deploy/app", 1));
   player_dir(dir); ajustes_dir(dir);
+  player_leg_estilo_carregar();
+  assert(player_leg_estilo()->familia == TXT_FAMILIA_INTER);
+  int subtitle_size, subtitle_weight;
+  txt_estilo_medidas(TXT_LEG_120, &subtitle_size, &subtitle_weight);
+  assert(subtitle_size > 0 && subtitle_weight == 3);
+  for (int estilo = TXT_LEG_50; estilo <= TXT_LEG_300; estilo++) {
+    int size, weight, expected, h;
+    txt_estilo_medidas((TxtEstilo)estilo, &size, &weight);
+    static const char *const faces[5] = {
+      "deploy/app/fonts/SFProDisplay-Light.ttf",
+      "deploy/app/fonts/SFProDisplay-Regular.ttf",
+      "deploy/app/fonts/SFProDisplay-Medium.ttf",
+      "deploy/app/fonts/SFProDisplay-Semibold.ttf",
+      "deploy/app/fonts/SFProDisplay-Bold.ttf"
+    };
+    assert(size > 0 && weight == 3);
+    TTF_Font *semibold = TTF_OpenFont(faces[weight], size);
+    assert(semibold);
+    TTF_SetFontHinting(semibold, TTF_HINTING_LIGHT);
+    assert(!TTF_SizeUTF8(semibold, "iiiiWWWW0123", &expected, &h));
+    TTF_CloseFont(semibold);
+    assert(txt_largura_familia((TxtEstilo)estilo, "iiiiWWWW0123",
+                               TXT_FAMILIA_INTER) == expected);
+    assert(!strcmp(txt_fonte_da_linha(TXT_FAMILIA_INTER, (TxtEstilo)estilo,
+                                      "iiiiWWWW0123"), "sfpro-semibold"));
+  }
   int subtitle = txt_largura_familia(TXT_LEG_120, "iiiiWWWW0123", TXT_FAMILIA_INTER);
   importar(dir, argv[2]); ajustes_fontes_atualizar();
-  assert(txt_fonte_interface() == TXT_FAMILIA_IMPORTADA_UI);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   assert(legfontes_selecionada(0) == -1 && legfontes_selecionada(1) == -1);
-  assert(ajFonteAtual(AJ_FONTE_UI) == TXT_FAMILIA_N);
-  assert(!strcmp(textoValor(AJ_FONTE_UI), legfontes_nome(0)));
+  assert(ajFonteAtual(AJ_FONTE_UI) == TXT_FAMILIA_INTER);
+  assert(nValores(AJ_FONTE_UI) == 1);
+  assert(nValores(AJ_LEG1_FONTE) == 1 && nValores(AJ_LEG2_FONTE) == 1);
+  assert(!strcmp(textoValor(AJ_FONTE_UI), "SF Pro Display"));
+  assert(!strcmp(textoValor(AJ_LEG1_FONTE), "SF Pro Display"));
+  assert(!strcmp(textoValor(AJ_LEG2_FONTE), "SF Pro Display"));
+  assert(player_leg_fonte_definir(TXT_FAMILIA_MONTSERRAT));
+  assert(player_leg_estilo()->familia == TXT_FAMILIA_INTER);
   verificar(TXT_BODY, "iiiiWWWW0123"); verificar(TXT_TITULO1, "Settings");
   verificar(TXT_DET_SIN, "A longer title synopsis that wraps across lines");
   assert(txt_largura_familia(TXT_LEG_120, "iiiiWWWW0123", TXT_FAMILIA_INTER) == subtitle);
@@ -63,7 +103,7 @@ int main(int argc, char **argv) {
     int custom = txt_visual_da_linha(TXT_FAMILIA_IMPORTADA_UI, TXT_BODY,
       languages[i], out, sizeof out, &runs);
     printf("fallback %s: bundled=%d imported=%d\n", languages[i], baseline, custom);
-    assert(custom >= 0 && custom <= baseline);
+    assert(custom == baseline);
   }
   // A screen uses many styles at once. Returning to it must hit cached faces
   // and textures, rather than opening a new face for every label each frame.
@@ -87,24 +127,24 @@ int main(int argc, char **argv) {
   assert(legfontes_escolher(0, 0) && legfontes_escolher(1, 0));
   char tmp[1024]; snprintf(tmp, sizeof tmp, "%s/ajustes.tmp", dir); assert(!mkdir(tmp, 0700));
   assert(!definirValorDireto(AJ_FONTE_UI, TXT_FAMILIA_MONTSERRAT));
-  assert(txt_fonte_interface() == TXT_FAMILIA_IMPORTADA_UI);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   assert(legfontes_selecionada(LEGFONTE_INTERFACE) == 0);
   assert(!rmdir(tmp));
   assert(definirValorDireto(AJ_FONTE_UI, TXT_FAMILIA_MONTSERRAT));
-  assert(txt_fonte_interface() == TXT_FAMILIA_MONTSERRAT);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   assert(legfontes_selecionada(LEGFONTE_INTERFACE) == -1);
   assert(legfontes_selecionada(0) == 0 && legfontes_selecionada(1) == 0);
   assert(definirValorDireto(AJ_FONTE_UI, TXT_FAMILIA_N));
   // Simulate restart: no transient imported index may be stored in ajustes.
   legfontes_dir(NULL); legfontes_dir(dir); ajustes_dir(dir);
-  assert(valor[AJ_FONTE_UI] == TXT_FAMILIA_MONTSERRAT);
-  assert(txt_fonte_interface() == TXT_FAMILIA_IMPORTADA_UI);
+  assert(valor[AJ_FONTE_UI] == TXT_FAMILIA_INTER);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   assert(legfontes_selecionada(0) == 0 && legfontes_selecionada(1) == 0);
   assert(legfontes_remover(0)); ajustes_fontes_atualizar();
-  assert(txt_fonte_interface() == TXT_FAMILIA_MONTSERRAT);
+  assert(txt_fonte_interface() == TXT_FAMILIA_INTER);
   assert(legfontes_selecionada(0) == -1 && legfontes_selecionada(1) == -1);
   txt_novo_quadro(); assert(txt_linha(TXT_BODY, "Settings", 255, 255, 255, 255).tex);
   txt_encerrar(); SDL_GL_DeleteContext(gl); SDL_DestroyWindow(win); SDL_Quit();
-  puts("interface_font: Settings, persistence, rollback, independent subtitles, metrics, cache and fallback passed");
+  puts("interface_font: SF Pro-only UI/subtitles, legacy preference migration, metrics and fallback passed");
   return 0;
 }

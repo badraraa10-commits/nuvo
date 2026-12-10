@@ -26,6 +26,6 @@ fi
   "${sources[@]}" tests/interface_font.c -o "$work/test" \
   $(pkg-config --libs sdl2 SDL2_ttf SDL2_image) "${libs[@]}"
 mkdir "$work/ttf" "$work/otf"
-ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}" NUVIO_DADOS="$work/ttf" "$work/test" "$work/ttf" deploy/app/fonts/JetBrainsMonoNL-Regular.ttf
+ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}" NUVIO_DADOS="$work/ttf" "$work/test" "$work/ttf" deploy/app/fonts/SFProDisplay-Regular.ttf
 python3 tests/font_fixture.py "$work/fixture.otf"
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}" NUVIO_DADOS="$work/otf" "$work/test" "$work/otf" "$work/fixture.otf"

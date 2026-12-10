@@ -1,9 +1,5 @@
-// Apple TV sidebar (layout Dinamica): owner 14/10 — "a font da sidebar tem que
-// ser mais pesada e o titulo streaming pode ser mais marcante". Checks the
-// item labels use a heavier style than the old TXT_DET_META, the "Streaming"
-// header is a bigger, bolder, tracked section title with room above it, the
-// panel miolo is floored so the Home row titles do not read through, and the
-// island clock is hidden while the sidebar is open (single clock).
+// Apple TV sidebar (layout Dinamica): check that text styles share the correct
+// face while preserving the original size hierarchy and layout.
 #include "../src/menu.c"
 #include <assert.h>
 #include <stdio.h>
@@ -133,17 +129,15 @@ int main(void) {
   int corpoRot, pesoRot, corpoMeta, pesoMeta, corpoCab, pesoCab, corpoCap, pesoCap;
   float ys[NV_MENU_FOCOS_TV], yRot;
 
-  // 1) FONT MAIS PESADA: o rotulo do item e um estilo proprio, um peso acima
-  //    do TXT_DET_META (Regular) de antes, no mesmo corpo.
+  // The sidebar label is Medium and detail metadata is Regular.
   txt_estilo_medidas(TXT_TV_ROTULO, &corpoRot, &pesoRot);
   txt_estilo_medidas(TXT_DET_META, &corpoMeta, &pesoMeta);
-  assert(pesoRot > pesoMeta && corpoRot == corpoMeta);
+  assert(pesoRot == 2 && pesoMeta == 1 && corpoRot == corpoMeta);
 
-  // 2) "STREAMING" MAIS MARCANTE: maior que o TXT_CAPTION de antes, mais
-  //    pesado que ele e mais pesado que o rotulo do item (hierarquia).
+  // 2) "STREAMING" remains larger and heavier than the other labels.
   txt_estilo_medidas(TXT_TV_SECAO, &corpoCab, &pesoCab);
   txt_estilo_medidas(TXT_CAPTION, &corpoCap, &pesoCap);
-  assert(corpoCab > corpoCap && pesoCab > pesoCap && pesoCab > pesoRot);
+  assert(corpoCab > corpoCap && pesoCab == 4 && pesoCab > pesoRot && pesoCap == 1);
   // E o vao acima do cabecalho cresceu (separacao de Ajustes).
   assert(TV_ROTULO_H >= 76.0f);
   assert(TV_SECAO_TRK > 0.0f);
@@ -185,6 +179,6 @@ int main(void) {
     assert(yRot > 0.0f && ys[MENU_ST0] == yRot + TV_ROTULO_H);
     (void)antes; }
 
-  puts("PASS: sidebar Apple TV — rotulo mais pesado, cabecalho marcante, miolo no piso, relogio unico");
+  puts("PASS: sidebar Apple TV — pesos SF Pro reais, cabecalho marcante, miolo no piso, relogio unico");
   return 0;
 }

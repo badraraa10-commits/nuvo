@@ -5683,7 +5683,17 @@ void app_atualizar(float dt, Uint32 agora) {
     int idx = -1;
     HomeItem it;
     SpotPedido pedPessoa;
-    if (tela == TELA_HOME && home_pediu_abrir()) {
+    CatItem tocarItem;
+    if (ctx_pediu_tocar(&tocarItem)) {
+      idx = cat_indice_vivo(-1, tocarItem.imdb);
+      if (idx >= 0) {
+        abrirPorIndice(idx);
+        detail_pedir_reproduzir();
+      } else {
+        printf("[ctx] titulo sumiu antes de iniciar reproducao: %s\n", tocarItem.imdb);
+        fflush(stdout);
+      }
+    } else if (tela == TELA_HOME && home_pediu_abrir()) {
       if (home_item_focado(&it)) abrirTitulo(&it, 1, 1);
     } else if (tela == TELA_EXPLORAR && explorar_pediu_abrir(&idx)) {
       abrirPorIndice(idx);
@@ -7158,6 +7168,7 @@ static void desenharTelas(Uint32 agora) {
   // inclusive: ela cobre a troca do HDR10 pelo caminho do DV e esvai sobre o
   // filme. Sem o brilho do OSD (e tela, nao controle).
   if (player_aberto()) dvtela_desenhar(agora);
+  if (player_aberto()) player_desenhar_loader_abertura();
   gfx_hdr_ui = 1.0f;
 }
 

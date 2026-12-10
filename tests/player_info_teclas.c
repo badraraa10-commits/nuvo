@@ -45,7 +45,40 @@ int main(void) {
   }
   // A new OSD appearance still gets its entry after being hidden.
   desenhar(2500); assert(!formatos);
+  aberto = visivel = 1; entrada = anim = cheio = fileira = 1;
+  rodapeFoco = -1; barraFoco = 0; skipFoco = 0; botao = PLR_AUDIO;
+  {
+    PlrAcao acoes[PLR_NBTNS];
+    int n = transporteAcoes(acoes);
+    assert(n == 3 && acoes[0].id == PLR_AUDIO &&
+           acoes[1].id == PLR_CC && acoes[2].id == PLR_FONTES);
+    assert(!transporteHabilitado(PLR_PLAY));
+    SDL_Event e = {0};
+    e.type = SDL_KEYDOWN;
+    e.key.keysym.sym = SDLK_DOWN;
+    player_evento(&e);
+    assert(barraFoco && rodapeFoco == -1);
+    player_evento(&e);
+    assert(!barraFoco && rodapeFoco == PLR_TAB_INFO);
+    e.key.keysym.sym = SDLK_RIGHT;
+    player_evento(&e);
+    assert(rodapeFoco == PLR_TAB_RECOMENDADOS);
+    player_evento(&e);
+    assert(rodapeFoco == PLR_TAB_A_SEGUIR);
+    e.key.keysym.sym = SDLK_UP;
+    player_evento(&e);
+    assert(barraFoco && rodapeFoco == -1);
+    player_evento(&e);
+    assert(!barraFoco && rodapeFoco == -1 && botao == PLR_AUDIO);
+    e.key.keysym.sym = SDLK_RIGHT;
+    player_evento(&e);
+    assert(botao == PLR_CC);
+    player_evento(&e);
+    assert(botao == PLR_FONTES);
+    player_evento(&e);
+    assert(botao == PLR_FONTES);
+  }
   SDL_Quit();
-  puts("PASS: directional keys preserve format opacity; new OSD animates");
+  puts("PASS: directional keys preserve format opacity and navigate the revised OSD");
   return 0;
 }

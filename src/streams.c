@@ -5721,6 +5721,7 @@ static void stream_folha_desenharCorpo_(Uint32 agora) {
       p.w = FOLHA_W;
       p.h = folhaIlhaH();
       p.semSombra = 1;
+      p.fundoArteCorpo = 1;
       p.corpo = corpoIlhaFolha;
       plrilha_pedir(&p); }
     return;

@@ -111,6 +111,8 @@ static int   aberto, idx = -1, foco;
 // `cartazFixo`: o retangulo do cartaz veio de quem abriu (biblioteca.c) e nao
 // deve ser refeito a cada quadro a partir do cartaz focado da HOME.
 static int       doLista, cartazFixo, listaPedida, listaAlterou;
+static int       tocouPedido, veioDaHome;
+static CatItem   tocouItem;
 static LstLista  lista;
 static float anim, animV;
 // Abertura da pagina de estilos: exponencial de saida, sem repique (~200 ms).
@@ -243,14 +245,19 @@ static int observarHold(void *u, SDL_Event *e) {
 // juntava contava UMA linha para o contrato e escrevia sete — e o teto de sete
 // era exatamente o que deixava o Destaque 4:3 e a faixa com titulo de fora do
 // menu. Agora elas moram em estLin[FIL_TIPO_N], do tamanho do enum.
-#define CTX_MAX 9
+// DOZE desde as acoes do menu contextual na Home: reproduzir, playlist e
+// dispensar recomendacoes juntam-se as acoes de titulo/fileira existentes.
+#define CTX_MAX 12
 static struct { const char *rot; int acao; } ops[CTX_MAX];
 static int nOps;
 static float focoAnim[CTX_MAX];
 static int holdObservador;
 enum { OP_LISTA = 1, OP_ASSISTIDO, OP_TIRAR_CONTINUAR, OP_RECOMENDAR, OP_DISPENSAR,
        OP_ESTILO, OP_CATEGORIA, OP_DETALHES, OP_L_ABRIR, OP_L_FIXAR, OP_L_HOME,
-       OP_EXTRA = 100 };   // OP_EXTRA + k = extras[k] (modo social)
+       OP_TOCAR, OP_NAO_INTERESSA, OP_NAO_RECOMENDAR_CANAL, OP_PLAYLIST, OP_EXTRA = 100,
+       OP_PLAYLIST_ITEM = 200 };   // OP_EXTRA + k = extras[k] (modo social)
+static int playlistOffset, playlistAguardando, playlistEscrita, playlistFalha;
+static long playlistId;
 // "Mover para categoria" pedido no modo painel: o IMDb do titulo, consumido
 // uma vez pelo painel (ctx_pediu_categoria), que abre a escolha dele.
 static char pedCategoriaImdb[24];
@@ -429,6 +436,30 @@ static void montar(void) {
     if (foco < 0) foco = 0;
     return;
   }
+  if (pagina == 3) {
+    int total = lst_n(), k;
+    nOps = 0;
+    if (playlistAguardando) {
+      juntar(playlistEscrita ? "Atualizando biblioteca..." : "Carregando listas", OP_PLAYLIST);
+    } else if (playlistFalha) {
+      juntar("Não foi possível. OK para tentar de novo", OP_PLAYLIST);
+    } else if (lst_carregando() && total == 0) {
+      juntar("Carregando listas", OP_PLAYLIST);
+    } else if (total == 0) {
+      const char *aviso = lst_aviso();
+      juntar(aviso && aviso[0] ? aviso : "Nenhuma lista encontrada", OP_PLAYLIST);
+    } else {
+      if (playlistOffset < 0) playlistOffset = 0;
+      if (playlistOffset >= total) playlistOffset = total - 1;
+      for (k = playlistOffset; k < total && nOps < CTX_MAX; k++) {
+        const LstLista *l = lst_lista(k);
+        if (l) juntar(l->titulo, OP_PLAYLIST_ITEM + k);
+      }
+      if (foco >= nOps) foco = nOps > 0 ? nOps - 1 : 0;
+      if (foco < 0) foco = 0;
+    }
+    return;
+  }
   if (pagina == 1) {
     int k, j, atual = fil_tipo(filChave);
     nEstilos = fil_estilo_linhas(filChave, estLin, FIL_TIPO_N);
@@ -447,6 +478,19 @@ static void montar(void) {
     return;
   }
   if (!ci) return;
+  // Acoes de reproducao e feedback pertencem ao cartaz da Home, nao aos
+  // menus do painel de Salvos/Atividade nem aos cartazes da Biblioteca.
+  if (!doPainel && !doLista &&
+      (!strcmp(ci->tipo, "movie") || !strcmp(ci->tipo, "series")) && ci->imdb[0]) {
+    juntar("Reproduzir", OP_TOCAR);
+    if (trakt_ativo()) juntar("Adicionar à playlist", OP_PLAYLIST);
+    if (veioDaHome) juntar("Não gostei", OP_NAO_INTERESSA);
+  }
+  if (!doPainel && !doLista && veioDaHome && ci->imdb[0] &&
+      ((!strcmp(ci->tipo, "channel") || !strcmp(ci->tipo, "tv")) ||
+       (ci->channelId[0] && strlen(ci->channelId) <= 55))) {
+    juntar("Não recomendar este canal", OP_NAO_RECOMENDAR_CANAL);
+  }
   // A LINHA DO AMIGO nao e titulo: so as acoes dela.
   if (doSocial && !ci->imdb[0]) {
     int k;
@@ -605,6 +649,7 @@ void ctx_abrir(int indice) {
   doSocial = 0;
   soFileira = 0;
   doLista = 0;
+  veioDaHome = !deOutraTela;
   detalhesPend = !deOutraTela && ajustes_cw_ok_toca() && home_foco_retomada();
   abrirComum(indice);
   { HomeItem hi;
@@ -647,6 +692,13 @@ void ctx_abrir_lista(const LstLista *l) {
 }
 int ctx_pediu_lista(void) { int v = listaPedida; listaPedida = 0; return v; }
 int ctx_lista_alterou(void) { int v = listaAlterou; listaAlterou = 0; return v; }
+int ctx_pediu_tocar(CatItem *saida) {
+  int v = tocouPedido;
+  if (v && saida) *saida = tocouItem;
+  tocouPedido = 0;
+  memset(&tocouItem, 0, sizeof tocouItem);
+  return v;
+}
 
 void ctx_dispensar_retomar(int on) { dispensarPend = on ? 1 : 0; }
 
@@ -928,6 +980,74 @@ static void aplicar(void) {
     return;
   }
   if (!ci) return;
+  if (pagina == 3) {
+    if (acao >= OP_PLAYLIST_ITEM) {
+      const LstLista *l = lst_lista(acao - OP_PLAYLIST_ITEM);
+      if (!l || l->fonte != LST_TRAKT || l->traktId <= 0) {
+        playlistFalha = 1;
+        montar();
+      } else {
+        playlistId = l->traktId;
+        if (!trakt_lista_adicionar(playlistId, ci->imdb, ci->tipo)) {
+          playlistFalha = 1;
+        } else {
+          playlistAguardando = 1;
+          playlistEscrita = 1;
+          playlistFalha = 0;
+        }
+        montar();
+      }
+    } else if (acao == OP_PLAYLIST && playlistFalha && playlistId > 0) {
+      if (trakt_lista_adicionar(playlistId, ci->imdb, ci->tipo)) {
+        playlistAguardando = playlistEscrita = 1;
+        playlistFalha = 0;
+      }
+      montar();
+    }
+    return;
+  }
+  if (acao == OP_PLAYLIST) {
+    playlistOffset = 0;
+    playlistId = 0;
+    playlistAguardando = 1;
+    playlistEscrita = playlistFalha = 0;
+    pagina = 3;
+    lst_pedir(LST_TRAKT);
+    montar();
+    return;
+  }
+  if (acao == OP_TOCAR) {
+    tocouItem = *ci;
+    tocouPedido = 1;
+    aberto = 0;
+    pagina = 0;
+    return;
+  }
+  if (acao == OP_NAO_INTERESSA) {
+    if (home_nao_interessar(ci->imdb)) {
+      aberto = 0;
+      pagina = 0;
+    } else {
+      printf("[ctx] nao foi possivel salvar o titulo como nao interessante: %s\n",
+             ci->imdb);
+      fflush(stdout);
+    }
+    return;
+  }
+  if (acao == OP_NAO_RECOMENDAR_CANAL) {
+    int canal = ci->channelId[0]
+      ? home_nao_recomendar_canal(ci->channelId)
+      : home_nao_interessar(ci->imdb);
+    if (canal) {
+      aberto = 0;
+      pagina = 0;
+    } else {
+      printf("[ctx] nao foi possivel salvar o canal como nao recomendado: %s\n",
+             ci->imdb);
+      fflush(stdout);
+    }
+    return;
+  }
   if (acao >= OP_EXTRA && acao < OP_EXTRA + nExtras) {
     int k = acao - OP_EXTRA;
     if (extras[k].juntaAssistido && assistidoPossivel(ci, indiceAtual()) &&
@@ -1129,6 +1249,7 @@ void ctx_evento(const SDL_Event *e) {
   if (esperandoSoltura && teclaOk(k)) return;
   if (k == SDLK_AC_BACK || k == SDLK_ESCAPE || k == SDLK_BACKSPACE ||
       e->key.keysym.scancode == NV_SCANCODE_BACK) {
+    if (pagina == 3) { pagina = 0; playlistAguardando = playlistEscrita = playlistFalha = 0; montar(); return; }
     // Da pagina de estilos, Voltar volta ao menu do titulo — com o foco na
     // entrada de onde a pessoa veio. Sem titulo por tras (colecao), fecha.
     // Voltar CANCELA: devolve a forma e a ordem de quando abriu.
@@ -1167,6 +1288,22 @@ void ctx_evento(const SDL_Event *e) {
       if (k == SDLK_RIGHT) { if (estTam[estFoco] + 1 < estLin[estFoco].n) estTam[estFoco]++; estAoVivo(); return; }
     }
     if (teclaOk(k)) aplicarEstilo();
+    return;
+  }
+  if (pagina == 3) {
+    if (playlistAguardando) return;
+    if (k == SDLK_LEFT) { pagina = 0; playlistFalha = 0; montar(); return; }
+    if (k == SDLK_UP) {
+      if (foco > 0) foco--;
+      else if (playlistOffset > 0) { playlistOffset--; montar(); }
+      return;
+    }
+    if (k == SDLK_DOWN) {
+      if (foco + 1 < nOps) foco++;
+      else if (playlistOffset + nOps < lst_n()) { playlistOffset++; montar(); }
+      return;
+    }
+    if (teclaOk(k)) { aplicar(); return; }
     return;
   }
   // Enquanto a requisicao esta no ar, OK nao repete a escrita. O foco continua
@@ -1238,6 +1375,26 @@ void ctx_atualizar(float dt, Uint32 agora) {
 
   atual = indiceAtual();
   if (aberto && !soFileira && !doLista && !itemAtual()) { aberto = 0; return; }
+
+  if (aberto && pagina == 3 && playlistAguardando && !playlistEscrita &&
+      !lst_carregando()) {
+    playlistAguardando = 0;
+    montar();
+  }
+  if (aberto && pagina == 3 && playlistAguardando && playlistEscrita) {
+    int novo = trakt_operacao_estado(TRAKT_OPERACAO_PLAYLIST);
+    if (novo == TRAKT_ESTADO_CONFIRMADA) {
+      playlistAguardando = 0;
+      playlistEscrita = 0;
+      aberto = 0;
+      pagina = 0;
+    } else if (novo == TRAKT_ESTADO_FALHA || novo == TRAKT_ESTADO_NENHUMA) {
+      playlistAguardando = 0;
+      playlistEscrita = 0;
+      playlistFalha = 1;
+      montar();
+    }
+  }
 
   if (operacao != CTX_OP_NENHUMA && estadoOperacao == CTX_PENDENTE) {
     int novo = opSimkl ? simkl_lista_estado() : trakt_operacao_estado(operacao);
@@ -1358,23 +1515,16 @@ static void kickerCtx(const char *t, float x, float y, float a) {
 static void linhaCtxTinta(GfxRect r, const char *rot, const char *icone, float f, float a,
                           float tinta) {
   float k = f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f;
-  float lum = .72f + .28f * k;
-  int cr = 243, cg = 242, cb = 239;
-  if (tinta >= 0.0f) {
-    cr = cg = cb = (int)(tinta * 255.0f + 0.5f);
-    lum = .80f + .20f * k;
-    if (k > 0.01f) gfx_cor(r, 0.5f, tinta, tinta, tinta, .12f * k * a);
-  } else if (k > 0.01f) {
-    if (gfx_foco_placa(r, 0.5f, k, a)) { /* Shared accent plate. */ }
-    else if (ajustes_vidro()) gfx_cor(r, 0.5f, 1, 1, 1, .14f * k * a);
-    else gfx_cor(r, 0.5f, .19f, .195f, .215f, k * a);
-  }
+  int cr = k > 0.5f ? 0 : (tinta >= 0.0f ? (int)(tinta * 255.0f + 0.5f) : 243);
+  int cg = k > 0.5f ? 0 : (tinta >= 0.0f ? (int)(tinta * 255.0f + 0.5f) : 242);
+  int cb = k > 0.5f ? 0 : (tinta >= 0.0f ? (int)(tinta * 255.0f + 0.5f) : 239);
+  if (k > 0.001f) gfx_cor(r, 0.5f, 1, 1, 1, k * a);
   if (icone && icone[0])
     gfx_icone((GfxRect){ r.x + 20.0f, r.y + (r.h - CTX_ICONE) * 0.5f, CTX_ICONE, CTX_ICONE },
-              icone, cr / 255.0f, cg / 255.0f, cb / 255.0f, lum * a);
+              icone, cr / 255.0f, cg / 255.0f, cb / 255.0f, a);
   { TxtLinha t = txt_linha_corta(TXT_PG_ROTULO, rot, cr, cg, cb, 255,
                                  r.w - 20.0f - CTX_ICONE - 18.0f - 20.0f);
-    txt_desenhar_alpha(t, r.x + 20.0f + CTX_ICONE + 18.0f, r.y + (r.h - t.h) * 0.5f, lum * a); }
+    txt_desenhar_alpha(t, r.x + 20.0f + CTX_ICONE + 18.0f, r.y + (r.h - t.h) * 0.5f, a); }
 }
 static void linhaCtx(GfxRect r, const char *rot, const char *icone, float f, float a) {
   linhaCtxTinta(r, rot, icone, f, a, -1.0f);
@@ -1417,9 +1567,12 @@ float ctx_menu_ao_lado(GfxRect cartaz, float w) {
   return maxX < CTX_BORDA ? CTX_BORDA : maxX;
 }
 void ctx_menu_veu(float a) {
-  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.94f * a);
+  gfx_cor((GfxRect){ 0, 0, NV_TELA_W, NV_TELA_H }, 0.0f, 0, 0, 0, 0.50f * a);
 }
-void ctx_menu_ilha(GfxRect p, float raioPx, float a) { ilhaCtx(p, raioPx, a); }
+void ctx_menu_ilha(GfxRect p, float raioPx, float a) {
+  if (p.h <= 0.0f) return;
+  gfx_cor(p, raioPx / p.h, 0, 0, 0, 0.50f * a);
+}
 void ctx_menu_linha(GfxRect r, const char *rot, const char *icone, float f, float a,
                     float tinta) {
   linhaCtxTinta(r, rot, icone, f, a, tinta);
@@ -1438,7 +1591,7 @@ void ctx_menu_desenhar(GfxRect m, const char *nome, const char *meta, float meta
                        const CtxLinha *l, int n, const float *focoL, float linhasA,
                        float a, PonteiroFn focar) {
   int i;
-  ilhaCtx(m, CTX_ILHA_RAIO, a);
+  ctx_menu_ilha(m, CTX_ILHA_RAIO, a);
   cabecalhoCtx(m.x + CTX_ILHA_PAD + 20.0f, m.y + CTX_ILHA_PAD + 12.0f,
                m.w - 2.0f * (CTX_ILHA_PAD + 20.0f), nome, meta, metaA, a);
   for (i = 0; i < n; i++) {
@@ -1929,6 +2082,7 @@ void ctx_inline_desenhar(float x, float y, float w, float faixaH, float a) {
       px += r.w + gap;
       switch (ops[i].acao) {
         case OP_LISTA: icone = "aj_library"; break;
+        case OP_PLAYLIST: icone = "aj_library"; break;
         case OP_ASSISTIDO: icone = historicoDe(ci) == 1 ? "aj_eye-off" : "aj_eye"; break;
         case OP_CATEGORIA: icone = "aj_folders"; break;
         default: break;
@@ -2027,6 +2181,10 @@ static void ctx_desenharCorpo_(Uint32 agora) {
                                                     : "Desmarcado como assistido");
   else if (estadoOperacao == CTX_FALHA)
     mensagem = "Não foi possível atualizar. Tente novamente.";
+  if (pagina == 3 && playlistAguardando)
+    mensagem = playlistEscrita ? "Atualizando biblioteca..." : "Carregando listas";
+  else if (pagina == 3 && playlistFalha)
+    mensagem = "Não foi possível. OK para tentar de novo";
   if (estadoOperacao == CTX_CONFIRMADA && operacao == CTX_OP_LISTA && avisoOp)
     mensagem = avisoOp;
 
@@ -2223,6 +2381,10 @@ static void ctx_desenharCorpo_(Uint32 agora) {
     const char *icone = "aj_info";
     switch (ops[i].acao) {
       case OP_LISTA:     icone = "aj_library"; break;
+      case OP_PLAYLIST:  icone = "aj_library"; break;
+      case OP_TOCAR:     icone = "aj_circle-play"; break;
+      case OP_NAO_INTERESSA: icone = "aj_eye-off"; break;
+      case OP_NAO_RECOMENDAR_CANAL: icone = "aj_eye-off"; break;
       case OP_ASSISTIDO: icone = historicoDe(ci) == 1
                                  ? "aj_eye-off" : "aj_eye"; break;
       case OP_TIRAR_CONTINUAR: icone = "aj_x"; break;
@@ -2246,6 +2408,10 @@ void ctx_abrir_sessao(void) {
   // desenhava e continuar aberta como uma camada invisivel sobre a Home.
   aberto = 0;
   idx = -1; foco = 0;
+  tocouPedido = veioDaHome = 0;
+  memset(&tocouItem, 0, sizeof tocouItem);
+  playlistOffset = playlistAguardando = playlistEscrita = playlistFalha = 0;
+  playlistId = 0;
   anim = animV = 0.0f;
   doPainel = doSocial = doLista = soFileira = cartazFixo = 0;
   inlineOn = inlinePend = 0;

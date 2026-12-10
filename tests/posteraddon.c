@@ -53,6 +53,16 @@ int main(void) {
     assert(!strcmp(d.poster, "https://btttr.cc/K/imdb/poster-default/tt10986410.jpg")); }
   puts("ok  poster antes do _providerArt: sem mudanca");
 
+  // Channel identity is optional addon metadata. It must not be inferred from
+  // `origem`, which identifies the publishing addon rather than the creator.
+  { const char *js =
+      "{\"id\":\"tt1234567\",\"name\":\"Video\",\"type\":\"movie\","
+      "\"channel_id\":\"creator-42\",\"poster\":\"https://p/video.jpg\"}";
+    assert(deMeta(js, js + strlen(js), "movie", &d));
+    assert(!strcmp(d.channelId, "creator-42"));
+    assert(!d.origem[0]); }
+  puts("ok  channel_id raiz preservado como identidade opcional do criador");
+
   // 3) Sem cartaz na raiz (null): o aninhado ainda serve, o item nao some.
   { const char *js =
       "{\"id\":\"tt1\",\"name\":\"X\",\"_providerArt\":{\"poster\":\"https://p/aninhado.jpg\"},"

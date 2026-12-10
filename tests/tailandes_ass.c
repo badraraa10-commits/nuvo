@@ -16,7 +16,7 @@ static void cb(const char *nome, const void *d, size_t n, void *u) {
 static const char *DOC =
   "[Script Info]\nScriptType: v4.00+\nPlayResX: 1280\nPlayResY: 720\n\n"
   "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
-  "Style: Default,Inter Display,48,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n"
+  "Style: Default,SF Pro Display,48,&H00FFFFFF,&H000000FF,&H00000000,&H64000000,0,0,0,0,100,100,0,0,1,2,0,2,20,20,20,1\n\n"
   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
   "Dialogue: 0,0:00:00.00,0:00:09.00,Default,,0,0,0,,\xe0\xb8\xaa\xe0\xb8\xa7\xe0\xb8\xb1\xe0\xb8\xaa\xe0\xb8\x94\xe0\xb8\xb5\xe0\xb8\x84\xe0\xb8\xa3\xe0\xb8\xb1\xe0\xb8\x9a \xe0\xb8\xa0\xe0\xb8\xb2\xe0\xb8\xa9\xe0\xb8\xb2\xe0\xb9\x84\xe0\xb8\x97\xe0\xb8\xa2\n";
 
@@ -30,14 +30,14 @@ static unsigned long area(int modo, const char *pasta) {
   snprintf(c, sizeof c, "%s", pasta);
   { int n = assrender_ler_pasta_fontes(c, cb, NULL, NULL); assert(n > 0); }
   if (!comThai) { ass_clear_fonts(lib);
-    { FILE *f; char *b; long n; snprintf(c, sizeof c, "%s/InterDisplay-Regular.ttf", pasta);
+    { FILE *f; char *b; long n; snprintf(c, sizeof c, "%s/SFProDisplay-Regular.ttf", pasta);
       f = fopen(c, "rb"); assert(f); fseek(f, 0, SEEK_END); n = ftell(f); fseek(f, 0, SEEK_SET);
       b = malloc((size_t)n); assert(fread(b, 1, (size_t)n, f) == (size_t)n); fclose(f);
-      ass_add_font(lib, "InterDisplay-Regular.ttf", b, (int)n); free(b); } }
+      ass_add_font(lib, "SFProDisplay-Regular.ttf", b, (int)n); free(b); } }
   r = ass_renderer_init(lib); assert(r);
   ass_set_frame_size(r, 1280, 720); ass_set_storage_size(r, 1280, 720);
   ass_set_shaper(r, ASS_SHAPING_COMPLEX);
-  ass_set_fonts(r, NULL, "Inter Display", ASS_FONTPROVIDER_NONE, NULL, 1);
+  ass_set_fonts(r, NULL, "SF Pro Display", ASS_FONTPROVIDER_NONE, NULL, 1);
   t = ass_read_memory(lib, (char *)DOC, strlen(DOC), "UTF-8"); assert(t);
   if (modo == 2) for (int i = 0; i < t->n_events; i++) {
     char *novo = assrender_marcar_tailandes(t->events[i].Text);
@@ -52,7 +52,7 @@ static unsigned long area(int modo, const char *pasta) {
 int main(int argc, char **argv) {
   unsigned long a0, a1, a2;
   assert(argc == 2);
-  { char c[700]; FILE *f; snprintf(c, sizeof c, "%s/NotoSansThai-Regular.ttf", argv[1]);
+  { char c[700]; FILE *f; snprintf(c, sizeof c, "%s/NuvioThaiFallback-Regular.ttf", argv[1]);
     f = fopen(c, "rb"); if (!f) { printf("FALHOU: %s nao existe\n", c); return 1; } fclose(f); }
   { char *m = assrender_marcar_tailandes("abc"); assert(m == NULL); }
   { char *m = assrender_marcar_tailandes("{\\an8}\xe0\xb8\x81 x"); assert(m && strstr(m, "{\\an8}{\\fnNoto Sans Thai}\xe0\xb8\x81{\\fn} x")); free(m); }

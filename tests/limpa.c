@@ -1,6 +1,6 @@
-// #144: texto de addon limpo so tem glifo que a Inter embarcada desenha, em
+// #144: texto de addon limpo so tem glifo que a SF Pro embarcada desenha, em
 // UTF-8 valido, mesmo cortado em buffer pequeno. Corpus em limpa_corpus.h.
-//   uso: nuvio-limpa <arquivo com os codepoints da Inter, um hex por linha>
+//   uso: nuvio-limpa <arquivo com os codepoints da SF Pro Display, um hex por linha>
 // (tests/limpa.sh gera o arquivo com tools/glifos.py).
 #include "../src/limpa.h"
 #include <assert.h>
@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static unsigned char *inter;   // 0x110000 flags
+static unsigned char *sfpro;   // 0x110000 flags
 
 static unsigned long proximo(const unsigned char **pp) {
   const unsigned char *p = *pp;
@@ -26,7 +26,7 @@ static unsigned long proximo(const unsigned char **pp) {
   return cp;
 }
 
-// A saida so pode ter: UTF-8 valido; glifo da Inter; ou letra de outra escrita
+// A saida so pode ter: UTF-8 valido; glifo da SF Pro; ou letra de outra escrita
 // (>= U+0370, fora das faixas de simbolo/emoji), que text.c manda para a
 // fonte de reserva.
 static void confere(const char *s, const char *contexto) {
@@ -35,7 +35,7 @@ static void confere(const char *s, const char *contexto) {
     unsigned long cp = proximo(&p);
     if (cp == 0xFFFFFFFFul) { printf("UTF-8 quebrado em: %s\n", contexto); abort(); }
     if (cp == '\n') continue;
-    if (cp < 0x110000 && inter[cp]) continue;
+    if (cp < 0x110000 && sfpro[cp]) continue;
     if (cp >= 0x370 && !(cp >= 0x2000 && cp <= 0x2BFF) && !(cp >= 0xFE00 && cp <= 0xFE0F) &&
         cp < 0x10000) continue;
     printf("sem glifo U+%04lX em: %s\n", cp, contexto);
@@ -87,12 +87,12 @@ int main(int argc, char **argv) {
   size_t i;
   assert(argc == 3);
   lerCorpus(argv[2]);
-  inter = calloc(0x110000, 1);
+  sfpro = calloc(0x110000, 1);
   f = fopen(argv[1], "r");
   assert(f);
-  while (fgets(linha, sizeof linha, f)) inter[strtoul(linha, NULL, 16)] = 1;
+  while (fgets(linha, sizeof linha, f)) sfpro[strtoul(linha, NULL, 16)] = 1;
   fclose(f);
-  assert(inter['A'] && inter[0xE9]);          // o arquivo e de verdade
+  assert(sfpro['A'] && sfpro[0xE9]);          // o arquivo e de verdade
 
   assert(nCasos >= 20);
   for (i = 0; i < nCasos; i++) {

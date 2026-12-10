@@ -6,7 +6,7 @@
 //   NUVIO_SEM_RESERVA_DE_SISTEMA=1 bash tests/arabe_texto_shot.sh /tmp/saida.bmp
 //
 // Com NUVIO_SEM_RESERVA_DE_SISTEMA=1 so as fontes embarcadas existem, como na
-// Samsung (o arabe sai da NotoNaskhArabic-Subset.ttf, que nao tem latim).
+// Samsung (o arabe sai do NuvioNaskhFallback-Subset.ttf, que nao tem latim).
 #include "gfx.h"
 #include "nvtmp.h"
 #include "text.h"

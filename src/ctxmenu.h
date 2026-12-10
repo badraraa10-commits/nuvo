@@ -120,6 +120,9 @@ void ctx_abrir_cartaz(int indice, GfxRect r, const char *arte);
 void ctx_abrir_lista(const LstLista *l);
 // 1 UMA vez quando a pessoa escolheu "Abrir lista"; quem abriu faz o resto.
 int  ctx_pediu_lista(void);
+// 1 UMA vez quando foi escolhido "Reproduzir"; o chamador recebe uma copia
+// do titulo para abrir o detalhe e iniciar o fluxo normal de fontes.
+int  ctx_pediu_tocar(CatItem *saida);
 // 1 UMA vez quando o menu fixou/desafixou ou ligou/desligou a Home, para a
 // grade de listas se refazer (a aba Fixadas perde a lista que saiu).
 int  ctx_lista_alterou(void);

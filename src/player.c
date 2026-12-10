@@ -1,17 +1,6 @@
-// Tela de reproducao, no formato do NOSSO APP WEB.
-//
-// A referencia mudou: esta variante legacy segue o player do app web (o bloco
-// #playerUiRoot em css/components.css), nao o do app da Apple TV que o
-// prototipo nuvio-native desenha. O que veio de la e a MECANICA — mola de
-// foco, auto-esconder, furo do pipeline — porque essa parte nao e questao de
-// estilo. O arranjo e as medidas sao do web, anotadas uma a uma abaixo.
-//
-// Diferencas concretas em relacao ao que estava aqui: os botoes ficam a
-// ESQUERDA e nao centralizados; o tempo e UM rotulo "decorrido / total" na
-// ponta direita e nao dois com restante negativo; o subtitulo fica ABAIXO do
-// titulo; a barra tem 6px e nao 8, sem marcador na cabeca; as tres pilulas
-// informativas ("Informacoes", "Em Foco", "Continue Assistindo") sairam, que
-// sao mobiliario do app da Apple e nao existem no nosso.
+// Tela de reproducao. O OSD segue a referencia Apple tvOS: titulo ancorado a
+// esquerda, acoes a direita, progresso e tempos abaixo, com tres abas simples
+// no rodape. Audio, legendas e fontes continuam usando os fluxos nativos.
 //
 // Sao tres comportamentos observados no aparelho, e cada um deles muda o
 // desenho inteiro:
@@ -45,6 +34,7 @@
 #include "seekprobe.h"
 #include "faixas.h"
 #include "gfx.h"
+#include "gif.h"
 #include "text.h"
 #include "tex_cache.h"
 #include "anim.h"
@@ -186,26 +176,18 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 // 1h54 e so um numero plausivel para o layout ter o que mostrar — assim que o
 // video real entrar, a duracao vem do decodificador e esta constante morre.
 #define PLR_DUR_PADRAO   (114.0f * 60.0f)
-// GEOMETRIA DO OSD — GLASS UI (mockup aprovado em 03/10, player-mockup.html).
-// Uma margem so, 96, para titulo, barra, botoes, tempo, selos e a ilha da hora
-// (era 64 em parte disso e a barra ia de ponta a ponta). A barra tem cantos
-// redondos (plrui_barra, a mesma da pausa e do ao vivo), os botoes sao discos
-// de 68 no material da ilha e o focado vira a pilula no acento com o nome.
+// GEOMETRIA DO OSD — coordenadas virtuais proporcionais a imagem de referencia.
 #define PLR_PAD_X         PLR_MARGEM
 #define PLR_PAD_Y         48.0f
 #define PLR_MARGEM        NV_ILHA_MARGEM_D   // a margem da ilha do relogio (Home e player)
-#define PLR_BTN_D         68.0f
-#define PLR_BTN_GAP       12.0f
-#define PLR_GAP_ROW       38.0f   // topo da barra -> topo dos botoes
+#define PLR_OSD_MARGEM    (NV_VTELA_W * (55.0f / 1280.0f))
+#define PLR_GAP_ROW       30.0f   // respiro junto a linha do tempo
 #define PLR_TOQUE_CELULA  144.0f  // antes da escala UI; 48 dp numa tela de 360 dp
-// Onde a barra fica (topo do trilho): com o OSD inteiro, e na busca so com a
-// barra (#128) — mais baixa, sem nada embaixo dela alem do tempo. Com o Seekr
-// ligado a busca deixa 30 px a mais para a ilha da miniatura.
-// Ancoradas na BASE da tela do OSD: o OSD e camada ampliada (escala.h) e mede
-// pela tela virtual. Em 1080 sao 902, 960 e 930, como no mockup.
-#define PLR_BARRA_Y      (NV_VTELA_H - 178.0f)
+// Geometria medida na referencia Apple TV, normalizada para 1280x720.
+// Busca so com a barra (#128) e Seekr mantem suas posicoes proprias.
+#define PLR_BARRA_Y      (NV_VTELA_H * (625.0f / 720.0f))
 #define PLR_BARRA_Y_SO   (NV_VTELA_H - 120.0f)
-#define PLR_BARRA_Y_SEEKR (NV_VTELA_H - 150.0f)
+#define PLR_BARRA_Y_SEEKR (PLR_BARRA_Y - 36.0f)
 // De quanto o bloco desliza para baixo quando escondido. Pequeno de proposito:
 // o que faz o movimento ser lido nao e a distancia, e a mola somada ao fade.
 #define PLR_DESLIZE       46.0f
@@ -230,11 +212,10 @@ extern int trakt_scrobble_alvo(int, const TraktScrobbleAlvo *, double, double,
 // resposta pode chegar tarde. Ver a nota no desenho.
 #define PG_LIMITE_SEG     45.0f
 
-// Transporte compacto. Os saltos continuam acessiveis pelas setas na barra.
-// IDs estaveis: a ordem visual e de navegacao vem de transporteAcoes.
-// Na serie, Anterior/Proximo ficam ao lado do Play; o restante conserva a ordem.
+// Os IDs sao estaveis; somente Audio, Legendas e Fontes entram na fileira.
 enum { PLR_PLAY, PLR_CC, PLR_AUDIO, PLR_ASPECTO,
-       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE, PLR_NBTNS };
+       PLR_FONTES, PLR_EPISODIOS, PLR_PROXIMO, PLR_REINICIAR, PLR_NESTE,
+       PLR_ANTERIOR, PLR_NBTNS };
 
 // Avanco em curso: enquanto vale, posSeg e do DONO e nao do pipeline.
 static int    scrubbing, scrubPassos, scrubTocava, scrubDir, scrubToque;
@@ -280,6 +261,8 @@ static int    posVisSolto;   // 1 = ainda deslizando ate o alvo
 
 static int   aberto = 0, saindo = 0, pediuSair = 0;
 static int   idx = 0;
+static int   rodapeFoco = -1, infoExpandida, recomendacoesPendentes;
+static Uint32 recomendacoesPrazo;
 // UI-thread ownership of this exact player source/session.
 static unsigned fonteAcaoGeracao;
 static void fonteAcaoInvalidar(void) { if (!++fonteAcaoGeracao) ++fonteAcaoGeracao; }
@@ -331,11 +314,10 @@ static int quadroCapturado;
 #define PLR_SAIDA_ILHA_TETO_MS 220u
 static Uint32 saidaIlhaDesde;
 static char retidoConta[96], retidoUrl[NV_MEDIA_URL_MAX];
-// Botao em foco na fileira de transporte. Comeca no PLAY porque e a resposta
-// que nove de cada dez aberturas quer: o dedo para no centro e o OK decide.
-static int   botao = PLR_PLAY;
+// Primeiro destino de foco da fileira visivel: Audio.
+static int   botao = PLR_AUDIO;
 // A barra de progresso e um alvo de foco, como no web: `.player-progress-shell`
-// engorda de 6 para 10px e clareia o trilho quando focada. Fica FORA do enum
+// engorda em 20% e clareia o trilho quando focada. Fica FORA do enum
 // dos botoes porque nao e um botao — o OK nela nao 'aperta' nada, e o
 // ESQUERDA/DIREITA muda de significado (procura, em vez de trocar de foco).
 static int   barraFoco = 0;
@@ -925,13 +907,21 @@ int player_transporte_pedido_pendente(void) {
 void player_episodio_pedido_liberar(void) {
   if (!pedProxT && !pedProxE) trocaEpisodio = 0;
 }
-// A regra mora em prox_indice_seguinte (proximo.h), a mesma do cartao.
+// As regras de vizinhanca da lista moram em proximo.h, como no cartao.
 const CatEp *player_proximo_episodio(void) {
   int ix=idxAtual(),n=cat_n_episodios(ix),i;
   const CatEp *base=n>0?cat_episodio(ix,0):NULL;
   if(!base)return NULL;
   i=prox_indice_seguinte(base,n,epT,epE);
   return i>=0?cat_episodio(ix,i):NULL;
+}
+static const CatEp *player_episodio_anterior(void) {
+  // Filmes sem uma playlist de episodios nao tem predecessor modelado.
+  int ix = idxAtual(), n = cat_n_episodios(ix), i;
+  const CatEp *base = n > 0 ? cat_episodio(ix, 0) : NULL;
+  if (!base || epT < 0 || epE <= 0) return NULL;
+  i = prox_indice_anterior(base, n, epT, epE);
+  return i >= 0 ? cat_episodio(ix, i) : NULL;
 }
 // O MOTIVO DO CARTAO DE ERRO (issue #112). O cartao dizia sempre "Nao foi
 // possivel abrir a fonte / Abra Fontes para escolher outra opcao" — e para um
@@ -1311,6 +1301,8 @@ static char   toastIcone[32];
 static int    toastCor;
 static int    avisouAudio;
 static char   dirPrefs[512];
+static char   loaderGif[512] = "deploy/app/art/marcas/loading1.gif";
+static int    loaderGifAviso;
 static int    prefsLidas;
 
 // Rotulos em portugues. Os do web sao "Fit (Original)", "Crop", "Stretch",
@@ -1346,6 +1338,94 @@ void player_dir(const char *dir) {
   prefsLidas = 0;
   legfontes_dir(dir);
 }
+
+void player_recursos_dir(const char *dir) {
+  if (!dir || !*dir) return;
+  snprintf(loaderGif, sizeof loaderGif, "%s/marcas/loading1.gif", dir);
+  loaderGifAviso = 0;
+}
+
+void player_desenhar_loader_abertura(void) {
+  GfxRect tela = { 0, 0, NV_VTELA_W, NV_VTELA_H };
+  const float d = 75.6f;
+  const Uint32 espera = 2000u, durFade = 500u;
+  const Uint32 durEntrada = 300u;
+  static int ativo;
+  static Uint32 prontoEm, inicioEm;
+  Uint32 agora = SDL_GetTicks();
+  int carregando;
+  float alpha = 1.0f;
+  const CatItem *c;
+  const char *arte;
+  GLuint tex;
+  carregando = aberto && player_carregando() && !ehCanal() && !erroFonte &&
+               !saindo && !stream_folha_aberta();
+  if (!carregando && (!ativo || !aberto || ehCanal() || erroFonte || saindo ||
+                      stream_folha_aberta())) {
+    ativo = 0;
+    prontoEm = 0;
+    return;
+  }
+  if (carregando) {
+    if (!ativo) inicioEm = agora ? agora : 1;
+    ativo = 1;
+    prontoEm = 0;
+  } else if (!prontoEm) {
+    prontoEm = agora ? agora : 1;
+  } else {
+    Uint32 elapsed = agora - (prontoEm == 1 ? 0 : prontoEm);
+    if (elapsed > espera) {
+      alpha = 1.0f - (float)(elapsed - espera) / (float)durFade;
+      if (alpha <= 0.0f) {
+        ativo = 0;
+        prontoEm = 0;
+        return;
+      }
+    }
+  }
+  {
+    Uint32 elapsed = agora - (inicioEm == 1 ? 0 : inicioEm);
+    alpha *= elapsed >= durEntrada ? 1.0f : (float)elapsed / (float)durEntrada;
+  }
+  tex = gif_textura_prioritaria(loaderGif, 200);
+  if (!tex) tex = tex_obter_larg(loaderGif, 200);
+  ESCALA_INI();
+  c = item();
+  arte = c && c->backdrop[0] ? artehero_url(c) : NULL;
+  if (arte) {
+    GLuint fundo = tex_obter_larg(arte, 480);
+    if (fundo) fundo = gfx_desfocado(fundo, arte);
+    if (fundo) {
+      float deslizaAnterior = gfx_desliza_atual;
+      float zoomAnterior = gfx_desliza_zoom_atual;
+      gfx_desliza_atual = ajustes_animacoes_reduzidas()
+                        ? 0.0f : fmodf((float)agora * (6.28318530718f / 46666.668f),
+                                       6.28318530718f);
+      gfx_desliza_zoom_atual = ajustes_animacoes_reduzidas() ? 0.0f : 0.30f;
+      gfx_rect(tela, fundo, GFX_SNAP, 0, 2.0f, 0, 0, 0, 0, 0, alpha);
+      gfx_desliza_atual = deslizaAnterior;
+      gfx_desliza_zoom_atual = zoomAnterior;
+      gfx_cor(tela, 0.0f, 0, 0, 0, 0.69f * alpha);
+    } else {
+      gfx_cor(tela, 0.0f, 0, 0, 0, 1.0f);
+    }
+  } else {
+    gfx_cor(tela, 0.0f, 0, 0, 0, 1.0f);
+  }
+  if (tex) {
+    float cx = NV_VTELA_W * 0.5f, cy = NV_VTELA_H * 0.5f;
+    gfx_tex_aspect_atual = 1.0f;
+    gfx_rect((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, tex,
+             GFX_ARTE, 0, 0, 0, 0.0f, 1, 1, 1, alpha);
+    gfx_tex_aspect_atual = 0.0f;
+    loaderGifAviso = 0;
+  } else if (!loaderGifAviso) {
+    printf("[player] loader GIF indisponível: %s\n", loaderGif);
+    fflush(stdout);
+    loaderGifAviso = 1;
+  }
+  ESCALA_FIM();
+}
 static const char *prefsArquivo(void) {
   static char caminho[600];
   if (!dirPrefs[0]) {
@@ -1358,10 +1438,10 @@ static const char *prefsArquivo(void) {
 }
 
 // ESTILO DA LEGENDA: preferencia DO APARELHO, como o aspecto — nao vai em
-// ajustes.txt, que espelha as chaves de layout do app web. Padrao: tamanho 2
-// (o do aparelho), branco, sem fundo, posicao central, contorno.
+// ajustes.txt, que espelha as chaves de layout do app web. Padrao: SF Pro Bold,
+// 160%, branco, sem fundo, posicao central, sombra.
 // -1 preserves the legacy outline preference until a border colour is chosen.
-static VideoLegendaEstilo legEstilo = { 120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER, 0, -1 };
+static VideoLegendaEstilo legEstilo = { 160, 0, 0, 3, 2, 0, 1, TXT_FAMILIA_INTER, 0, -1 };
 // Ver player_leg_estilo_tocou, em player.h: o que a pessoa mexeu vence o que o
 // arquivo ASS pede. Persistido junto com o resto — a preferencia nao pode
 // valer so ate desligar a TV.
@@ -1398,6 +1478,20 @@ static void prefsLer(void) {
     else if (!strcmp(chave, "leg_tocado")  && v >= 0) legTocado = v;
   }
   fclose(f);
+  legEstilo.familia = TXT_FAMILIA_INTER;
+  int estiloMigrado = 0;
+  if (legEstilo.tamanho == 120 && !(legTocado & PLR_LEG_TAMANHO)) {
+    legEstilo.tamanho = 160;
+    estiloMigrado = 1;
+  }
+  if (legEstilo.borda == 1 && !(legTocado & PLR_LEG_BORDA)) {
+    legEstilo.borda = 2;
+    estiloMigrado = 1;
+  }
+  if (legEstilo.negrito == 0 && !(legTocado & PLR_LEG_NEGRITO)) {
+    legEstilo.negrito = 1;
+    estiloMigrado = 1;
+  }
   // Older players wrote default Black even when no border colour was chosen.
   if (!bordaExplicita && legEstilo.corBorda == 0 && !(legTocado & PLR_LEG_COR_BORDA))
     legEstilo.corBorda = -1;
@@ -1405,6 +1499,7 @@ static void prefsLer(void) {
   // later) was tuned under the inverted sign. Negate once; the marker written
   // by prefsGravar keeps this from running again.
   if (!sinalNovo && temAtraso) { legEstilo.atrasoMs = -legEstilo.atrasoMs; prefsGravar(); }
+  else if (estiloMigrado) prefsGravar();
 }
 
 static int prefsGravar(void) {
@@ -1442,7 +1537,7 @@ void player_leg_estilo_mudou(void) {
   if (prefsGravar()) sync_proteger_ajustes_locais();
 }
 const VideoLegendaEstilo *player_leg_estilo_padrao(void) {
-  static const VideoLegendaEstilo padrao = {120, 0, 0, 3, 1, 0, 0, TXT_FAMILIA_INTER, 0, 0};
+  static const VideoLegendaEstilo padrao = {160, 0, 0, 3, 2, 0, 1, TXT_FAMILIA_INTER, 0, 0};
   return &padrao;
 }
 static int estiloPreparar(const VideoLegendaEstilo *estilo, int tocou) {
@@ -1457,7 +1552,9 @@ static int estiloPreparar(const VideoLegendaEstilo *estilo, int tocou) {
   player_leg_estilo_carregar();
   VideoLegendaEstilo antes = legEstilo;
   legEstilo = *estilo;
+  legEstilo.familia = TXT_FAMILIA_INTER;
   if (tocou != PLR_LEG_NADA) {
+    if (antes.tamanho != estilo->tamanho) legTocado |= PLR_LEG_TAMANHO;
     if (antes.cor != estilo->cor) legTocado |= PLR_LEG_COR;
     if (antes.familia != estilo->familia) legTocado |= PLR_LEG_FONTE;
     if (antes.corBorda != estilo->corBorda) legTocado |= PLR_LEG_COR_BORDA;
@@ -1495,18 +1592,15 @@ static int estiloSemFonteLocal(const VideoLegendaEstilo *novo, int tocou) {
   return 1;
 }
 int player_leg_fonte_definir(int familia) {
+  (void)familia;
   player_leg_estilo_carregar();
   VideoLegendaEstilo novo = legEstilo;
-  novo.familia = familia;
+  novo.familia = TXT_FAMILIA_INTER;
   return estiloSemFonteLocal(&novo, PLR_LEG_FONTE);
 }
 int player_leg_fonte_local_definir(int indice) {
-  player_leg_estilo_carregar();
-  VideoLegendaEstilo novo = legEstilo;
-  EstiloCommit c = { &novo, PLR_LEG_FONTE };
-  if (!legfontes_escolher_transacao(0, indice, estiloConfirmar, &c)) return 0;
-  video_legenda_estilo(&legEstilo);
-  return 1;
+  (void)indice;
+  return player_leg_fonte_definir(TXT_FAMILIA_INTER);
 }
 int player_leg_estilo_restaurar(void) {
   return estiloSemFonteLocal(player_leg_estilo_padrao(), PLR_LEG_NADA);
@@ -1883,6 +1977,8 @@ void player_abrir(int indiceCatalogo, const char *url) {
   desc_episodios_garantir(idx);
   fonteAcaoInvalidar();
   aberto = 1; saindo = 0; pediuSair = 0; barraFoco = 0;
+  rodapeFoco = -1; infoExpandida = 0; recomendacoesPendentes = 0;
+  recomendacoesPrazo = 0;
   // Titulo novo: um avanco em curso do anterior mandaria a posicao velha ao
   // pipeline novo assim que o silencio vencesse.
   scrubbing = 0; scrubPassos = 0; scrubTocava = 0; scrubDir = 0; scrubToque = 0; scrubInicio = 0.0;
@@ -1946,7 +2042,7 @@ void player_abrir(int indiceCatalogo, const char *url) {
 #ifdef NV_ANDROID
   retomarSeg = 0.0; retomadaNaPreparacao = 0;
 #endif
-  botao = PLR_PLAY;
+  botao = PLR_AUDIO;
   memset(focoB, 0, sizeof focoB);
   posSeg = 0.0f; relogio_zerar(&relLeg); velmed_zerar(&velMed);
   ultimoInput = SDL_GetTicks();
@@ -3307,13 +3403,6 @@ void player_mini_desenhar(Uint32 agora) {
       plrui_dicas_video(k, rt, 2, il.x + 20.0f, yc + 14.0f + 8.0f + 15.0f, 0, 1.0f); } }
 }
 
-// O ultimo botao da fileira: "Episodios" numa serie, "Relacionados" num filme
-// que tenha o que mostrar. Num filme sem relacionado nenhum ele some, em vez de
-// ficar la sem fazer nada.
-static int temUltimoBotao(void) {
-  return epE > 0 || extras_n_relacionados() > 0;
-}
-
 // Sources captures this token, never a mutable catalogue/list index.
 unsigned player_recarregar_contexto(void) {
   return aberto && !saindo && !mini && !retido && !ehCanal() &&
@@ -3354,18 +3443,10 @@ static void corpoNeste(GfxRect r, float a, void *u) {
 typedef struct { int id, habilitada; } PlrAcao;
 static int transporteSerie(void) { return !ehCanal() && epT >= 0 && epE > 0; }
 static int transporteAcoes(PlrAcao a[PLR_NBTNS]) {
-  int n = 0, serie = transporteSerie();
-  int pronto = serie && !trocaEpisodio && !pedRecarregar && !player_carregando() && !erroFonte && !saindo;
-  a[n++] = (PlrAcao){PLR_PLAY, 1};
-  if (serie) a[n++] = (PlrAcao){PLR_PROXIMO, pronto && player_proximo_episodio() != NULL};
-  if (!ehCanal()) a[n++] = (PlrAcao){PLR_REINICIAR,
-      player_recarregar_contexto() != 0 && video_duracao() > 0.5};
-  a[n++] = (PlrAcao){PLR_CC, 1};
+  int n = 0;
   a[n++] = (PlrAcao){PLR_AUDIO, 1};
-  a[n++] = (PlrAcao){PLR_ASPECTO, 1};
+  a[n++] = (PlrAcao){PLR_CC, 1};
   a[n++] = (PlrAcao){PLR_FONTES, 1};
-  if (temUltimoBotao()) a[n++] = (PlrAcao){PLR_EPISODIOS, 1};
-  if (serie) a[n++] = (PlrAcao){PLR_NESTE, 1};
   return n;
 }
 static int transporteHabilitado(int id) {
@@ -3377,41 +3458,15 @@ static void transporteMover(int direcao) {
   if (direcao != -1 && direcao != 1) return;
   PlrAcao a[PLR_NBTNS]; int n = transporteAcoes(a), atual = -1;
   for (int i = 0; i < n; i++) if (a[i].id == botao) atual = i;
-  if (atual < 0) { botao = PLR_PLAY; return; }
+  if (atual < 0) { botao = PLR_AUDIO; return; }
   for (int i = atual + direcao; i >= 0 && i < n; i += direcao)
     if (a[i].habilitada) { botao = a[i].id; return; }
 }
 static int transporteToque(void) { return telefoneui_ativo() && !ehCanal(); }
-static int transporteDuasLinhas(void) {
-  if (!transporteToque()) return 0;
-  PlrAcao a[PLR_NBTNS]; int n = transporteAcoes(a);
-  return NV_LAYOUT_REAL_H > NV_LAYOUT_REAL_W ||
-      (NV_VTELA_W - PLR_MARGEM * 2.0f) * gfx_escala_ui() < n * PLR_TOQUE_CELULA;
-}
-static int transportePrimeiraLinha(void) { return transporteSerie() ? 4 : 2; }
-static float transporteCelulaH(void) { return PLR_TOQUE_CELULA / gfx_escala_ui(); }
 static float transporteBarraY(void) {
   if (!transporteToque()) return PLR_BARRA_Y;
-  int linhas = transporteDuasLinhas() ? 2 : 1;
-  return NV_VTELA_H - (64.0f + PLR_TOQUE_CELULA * linhas + 12.0f * (linhas - 1)) / gfx_escala_ui() - PLR_GAP_ROW;
-}
-static int transporteCompacto(void) {
-  return transporteToque() || (!ehCanal() && NV_VTELA_W - PLR_MARGEM * 2.0f < 1280.0f);
-}
-static int transporteMoverLinha(int direcao) {
-  if (!transporteDuasLinhas()) return 0;
-  PlrAcao a[PLR_NBTNS]; int n = transporteAcoes(a), p = transportePrimeiraLinha(), atual = -1;
-  for (int i = 0; i < n; i++) if (a[i].id == botao) atual = i;
-  if (atual < 0 || (direcao < 0 && atual < p) || (direcao > 0 && atual >= p)) return 0;
-  int inicio = direcao > 0 ? p : 0, quantidade = direcao > 0 ? n - p : p;
-  float coluna = atual < p ? (atual + 0.5f) / p : (atual - p + 0.5f) / (n - p);
-  int melhor = -1; float distancia = 2.0f;
-  for (int i = 0; i < quantidade; i++) if (a[inicio + i].habilitada) {
-    float d = fabsf((i + 0.5f) / quantidade - coluna);
-    if (d < distancia) { distancia = d; melhor = inicio + i; }
-  }
-  if (melhor < 0) return 0;
-  botao = a[melhor].id; return 1;
+  return NV_VTELA_H - (64.0f + PLR_TOQUE_CELULA) / gfx_escala_ui()
+         - PLR_GAP_ROW - 32.0f;
 }
 
 // A JANELA DO CARTAO DE PROXIMO EPISODIO.
@@ -4175,29 +4230,55 @@ static void terminarSalto(void) {
   scrubToque = 0; scrubInicio = 0.0;
 }
 
+enum { PLR_TAB_INFO, PLR_TAB_RECOMENDADOS, PLR_TAB_A_SEGUIR, PLR_NTABS };
+
+static void rodapeFocar(int tab, int b) {
+  (void)b;
+  if (tab < 0 || tab >= PLR_NTABS) return;
+  rodapeFoco = tab;
+  barraFoco = 0;
+  acordar();
+}
+
+static void rodapeAtivar(int tab) {
+  const CatItem *ci = item();
+  rodapeFocar(tab, 0);
+  if (tab == PLR_TAB_INFO) {
+    infoExpandida = 0;
+    rodapeFoco = -1;
+    pausao_abrir_info(idxAtual(), ci ? ci->imdb : "", epT, epE,
+                      player_linha_episodio(), sinopseEpisodioAtual());
+  } else if (tab == PLR_TAB_RECOMENDADOS) {
+    rodapeFoco = -1;
+    infoExpandida = 0;
+    recomendacoesPendentes = 0;
+    if (!ci || !ci->imdb[0]) {
+      player_toast(i18n("Recomendações indisponíveis para este título"), 3500u);
+    } else {
+      extras_pedir(ci->imdb, !strcmp(ci->tipo, "series"), 0);
+      if (!posplay_abrir_relacionados(idxAtual())) {
+        recomendacoesPendentes = 1;
+        recomendacoesPrazo = SDL_GetTicks() + 10000u;
+        player_toast(i18n("Carregando recomendações"), 2500u);
+      }
+    }
+  } else if (tab == PLR_TAB_A_SEGUIR) {
+    rodapeFoco = -1;
+    infoExpandida = 0;
+    if (transporteSerie()) episodios_abrir_a_seguir(idxAtual(), epT, epE);
+    else player_toast(i18n("Próximos episódios disponíveis apenas para séries"), 3500u);
+  }
+}
+
+static void ponteiroRodapeFoco(int tab, int b) { rodapeFocar(tab, b); }
+static void ponteiroRodapeAtivar(int tab, int b) { (void)b; rodapeAtivar(tab); }
+
 static int ativarBotao(int i, int repetiu) {
   if (!aberto || saindo || !transporteHabilitado(i)) return 0;
   // Uma abertura rapida pode devolver o foco ao Play antes do OK ser solto.
   // So uma confirmacao nova pode aciona-lo depois de trocar de episodio.
   if (repetiu && confirmacaoTransporteRetida) return 0;
   switch (i) {
-    case PLR_PROXIMO: {
-      Uint32 agora = SDL_GetTicks();
-      const CatEp *ep;
-      char alvo[64];
-      if (repetiu || trocaEpisodio ||
-          (episodioPedidoMarcado && agora - episodioPedidoEm < 400u)) return 0;
-      ep = player_proximo_episodio();
-      if (!ep || ep->temporada < 0 || ep->episodio <= 0 ||
-          !cat_id_stream(idxAtual(), ep->temporada, ep->episodio, alvo, sizeof alvo) || !alvo[0]) return 0;
-      // Copiar os numeros agora: a lista do catalogo pode ser republicada.
-      // Nao aprender creditos nem marcar o episodio atual como terminado.
-      pedProxT = ep->temporada; pedProxE = ep->episodio;
-      trocaEpisodio = episodioPedidoMarcado = 1; episodioPedidoEm = agora;
-      confirmacaoTransporteRetida = 1;
-      posplay_troca_manual();
-      return 1;
-    }
     case PLR_REINICIAR: {
       // A held OK (including firmware repeat=0) restarts only once. This is
       // a user seek: preserve pause, tracks, opening policy and current URL.
@@ -4219,7 +4300,6 @@ static int ativarBotao(int i, int repetiu) {
       confirmacaoTransporteRetida = 1;
       return 1;
     }
-    case PLR_PLAY: alternarTocando(); break;
     case PLR_ASPECTO: player_aspecto_ciclar(); break;
     case PLR_CC: pedFaixas = 2; break;
     case PLR_AUDIO: pedFaixas = 1; break;
@@ -4310,6 +4390,8 @@ void player_evento(const SDL_Event *e) {
   }
   if (k == SDLK_ESCAPE || k == SDLK_AC_BACK || k == SDLK_BACKSPACE ||
       k == SDLK_DELETE) {
+    if (rodapeFoco >= 0) { rodapeFoco = -1; acordar(); return; }
+    if (infoExpandida) { infoExpandida = 0; acordar(); return; }
     // Back dismisses exactly one layer. Loading/buffering keeps its exit path.
     if (pausao_visivel()) { pausao_fechar(); acordar(); return; }
     if (!erroFonte && !player_carregando() && !video_bufferando_ms()) {
@@ -4365,15 +4447,16 @@ void player_evento(const SDL_Event *e) {
   // ramo `if (this.pauseOverlayVisible)` engole o evento inteiro
   // (playerScreen.js:22191). Um painel que cobre a informacao da tela e nao
   // responde ao primeiro toque le como travamento.
-  // TECLA FISICA DE PLAY/PAUSE (#109): alterna e poe o foco no Play, em
-  // qualquer estado dos controles. Antes a Samsung traduzia Play/Pause em
-  // Enter (tools/tizen-shell.html) — com os controles em pe e o foco em
-  // Legendas, Audio ou Proporcao, "Pause" abria a folha daquele botao em vez
-  // de pausar. Agora a casca manda a tecla Pause do teclado (keyCode 19 ->
-  // SDLK_PAUSE) e o C trata como o que e. SDLK_AUDIOPLAY/STOP cobrem o SDL que
-  // mapeia teclas de midia (Mac; LG, se o firmware entregar — nao verificado).
+  if (pausao_info_manual()) {
+    pausao_evento(e);
+    acordar();
+    return;
+  }
+
+  // TECLA FISICA DE PLAY/PAUSE (#109): alterna sem depender do foco da fileira.
+  // A casca manda SDLK_PAUSE; SDLK_AUDIOPLAY cobre os SDLs que mapeiam midia.
   if (k == SDLK_PAUSE || k == SDLK_AUDIOPLAY) {
-    alternarTocando(); botao = PLR_PLAY; barraFoco = 0; skipFoco = 0;
+    alternarTocando(); botao = PLR_AUDIO; barraFoco = 0; skipFoco = 0;
     acordar(); return;
   }
   if (pausao_visivel()) {
@@ -4427,17 +4510,21 @@ void player_evento(const SDL_Event *e) {
     // valendo para o BAIXO seguinte.
     soBarra = 0;
     if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
-      // O proximo episodio NAO e mais tratado aqui: posplay_evento roda antes
-      // de tudo em player_evento e ja consome o OK enquanto o cartao esta no
-      // ar. Manter esta linha faria o OK disparar a troca duas vezes.
+      // O proximo episodio NAO e tratado aqui: posplay_evento consome o OK
+      // enquanto o cartao esta no ar.
       { double fim;if(trechoPulavel(&fim)){
           { int tp=0;if(intro_botao_visivel(NULL,&tp)&&tp==INTRO_CREDITOS)player_aprender_creditos(); }
           pularTrecho(puloDestino(fim));if(comVideo)buscarUsuario(posSeg);return; } }
-      // O OK com os controles escondidos e o Play/Pause: os controles sobem
-      // com o foco NO PLAY, nao onde ficou da ultima vez (Legendas, Audio,
-      // Proporcao). Sem isto o OK seguinte abria aquela folha (#109).
-      botao = PLR_PLAY; barraFoco = 0;
+      // O OK com os controles escondidos alterna Play/Pause direto; a fileira
+      // que aparece comeca em Audio, sem recriar um botao de transporte.
+      botao = PLR_AUDIO; barraFoco = 0;
       alternarTocando(); acordar(); return;
+    }
+    if (k == SDLK_DOWN) {
+      botao = PLR_AUDIO;
+      rodapeFoco = -1;
+      barraFoco = 0;
+      skipFoco = 0;
     }
     // ESQUERDA/DIREITA ESCONDIDOS SAO BUSCA (#121), o gesto do YouTube e da
     // Netflix: os controles sobem com o foco NA BARRA e o primeiro toque ja
@@ -4461,8 +4548,7 @@ void player_evento(const SDL_Event *e) {
   }
 
   // Na busca so com a barra (#128), ESQUERDA/DIREITA seguem buscando sem
-  // trazer o resto; qualquer outra tecla traz os controles inteiros e segue
-  // valendo pelo caminho de sempre (BAIXO leva a fileira, OK confirma/pausa).
+  // trazer o resto; qualquer outra tecla traz os controles inteiros.
   if (soBarra && !(barraFoco && (k == SDLK_LEFT || k == SDLK_RIGHT))) soBarra = 0;
 
   // OK no meio de um avanco CONFIRMA o avanco, em vez de alternar play/pausa.
@@ -4475,7 +4561,25 @@ void player_evento(const SDL_Event *e) {
     return;
   }
 
-  // CONTROLES EM PE: o foco anda pelos botoes e o OK aperta o botao em foco.
+  if (rodapeFoco >= 0) {
+    if (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE) {
+      rodapeAtivar(rodapeFoco);
+    } else if (k == SDLK_LEFT && rodapeFoco > 0) {
+      rodapeFoco--;
+    } else if (k == SDLK_RIGHT && rodapeFoco + 1 < PLR_NTABS) {
+      rodapeFoco++;
+    } else if (k == SDLK_UP) {
+      rodapeFoco = -1;
+      barraFoco = 1;
+    } else if (k == SDLK_DOWN) {
+      rodapeFoco = -1;
+      esconderControles();
+    }
+    acordar();
+    return;
+  }
+
+  // CONTROLES EM PE: a fileira de acoes fica acima da barra; as abas, abaixo.
   if (skipFoco) {
     double fim;
     if (!trechoPulavel(&fim)) skipFoco = 0;          // o trecho acabou por baixo do foco
@@ -4496,39 +4600,17 @@ void player_evento(const SDL_Event *e) {
     acordar();
     return;
   }
-  // CIMA sobe para a BARRA, que no web e um alvo de foco de verdade
-  // (`.player-progress-shell.focused` engorda o trilho de 6 para 10px). Sem
-  // isso nao havia como adiantar o filme pela barra — so os saltos de 10s dos
-  // botoes, que e o defeito que o dono relatou.
-  //
-  // DA BARRA PARA CIMA NAO HA NADA (pedido do dono, 03/10): o CIMA na barra
-  // abria a folha no Audio, um salto que ninguem pediu no meio de uma busca.
-  // Audio e Legendas ficam nos botoes deles. O unico alvo acima da barra e o
-  // "Pular abertura", quando existe — e esse esta mesmo em cima dela.
-  if (k == SDLK_UP) {
-    if (!barraFoco && transporteMoverLinha(-1)) { acordar(); return; }
-    if (!barraFoco) barraFoco = 1;
-    else if (trechoPulavel(NULL)) skipFoco = 1;
-    else { esconderControles(); return; }   // #305: CIMA no topo tira a interface da frente
-    acordar();
-    return;
-  }
   if (barraFoco) {
-    // Na barra, ESQUERDA e DIREITA procuram no filme em vez de trocar de botao.
+    // Na barra, ESQUERDA e DIREITA procuram; CIMA vai aos icones, BAIXO as abas.
     if (k == SDLK_LEFT)       saltar(-1, e->key.repeat);
     else if (k == SDLK_RIGHT) saltar(1, e->key.repeat);
-    else if (k == SDLK_DOWN)  barraFoco = 0;
+    else if (k == SDLK_UP)    { barraFoco = 0; rodapeFoco = -1; botao = PLR_AUDIO; }
+    else if (k == SDLK_DOWN)  { barraFoco = 0; rodapeFoco = PLR_TAB_INFO; }
     acordar();
     return;
   }
-  if (k == SDLK_DOWN) {
-    if (transporteMoverLinha(1)) { acordar(); return; }
-    // BAIXO a partir da fileira significa "tirar os controles da frente".
-    // Nao chama acordar(): isso recolocaria a barra no mesmo evento e faria o
-    // comando parecer quebrado. O proximo toque direcional a revela de novo.
-    esconderControles();
-    return;
-  }
+  if (k == SDLK_DOWN) { barraFoco = 1; acordar(); return; }
+  if (k == SDLK_UP) { if (trechoPulavel(NULL)) skipFoco = 1; acordar(); return; }
   // Sem rotacao nas pontas: a fileira e curta e cabe inteira no olhar; dar a
   // volta no fim le como erro, nao como atalho.
   if (k == SDLK_LEFT) transporteMover(-1);
@@ -4568,6 +4650,16 @@ void player_atualizar(float dt, Uint32 agora) {
   playerTelaAtualizar();
 #endif
   if (retido) { player_validar_retido(agora); return; }
+  if (recomendacoesPendentes) {
+    if (extras_n_relacionados() > 0) {
+      recomendacoesPendentes = 0;
+      if (!posplay_abrir_relacionados(idxAtual()))
+        player_toast(i18n("Recomendações indisponíveis para este título"), 3500u);
+    } else if ((Sint32)(agora - recomendacoesPrazo) >= 0) {
+      recomendacoesPendentes = 0;
+      player_toast(i18n("Não foi possível carregar recomendações"), 3500u);
+    }
+  }
   if (aberto || mini) atualizarIdentidade();
 #ifdef NV_TPK
   // A TV recusou um seek e o arquivo nao tem indice nenhum (mkvfix.h): diz,
@@ -5097,7 +5189,7 @@ void player_atualizar(float dt, Uint32 agora) {
   // which only a key updates.
   { Uint32 mov = ponteiro_last_motion();
     if (mov && (Sint32)(mov - ultimoInput) > 0) { ultimoInput = mov; pausao_activity(); } }
-  if (visivel && tocando && !player_carregando() && !episodios_aberto() &&
+  if (visivel && tocando && !infoExpandida && !player_carregando() && !episodios_aberto() &&
       !stream_folha_aberta() && !faixas_aberta() && agora - ultimoInput > PLR_ESCONDE_MS
 #ifdef NV_TPK
       && !vooAtivo   // the bar stays while the TV is still seeking
@@ -5134,7 +5226,8 @@ void player_atualizar(float dt, Uint32 agora) {
                    !faixas_aberta() && !player_janela_proximo(0) && !posplay_visivel();
     pausao_atualizar(dt, agora, podeSubir,
                    idxAtual(), item() ? item()->imdb : "", epT, epE, linhaEp,
-                   podeSubir && ajustes_pausa_overlay() ? sinopseEpisodioAtual() : "");
+                   (pausao_info_manual() || (podeSubir && ajustes_pausa_overlay()))
+                     ? sinopseEpisodioAtual() : "");
   }
   // Com o painel de pe os controles SAEM de cena. Este ponto ja foi das duas
   // formas: com os controles visiveis o dono achou pior e pediu de volta o
@@ -5172,10 +5265,11 @@ void player_atualizar(float dt, Uint32 agora) {
     fileira = anim_mola(fileira, alvoF, dt, alvoF > fileira ? NV_MOLA_FOCO : NV_MOLA_DESFOCO); }
   PlrAcao acoes[PLR_NBTNS]; int nAcoes = transporteAcoes(acoes), habilitadas[PLR_NBTNS] = {0};
   for (int i = 0; i < nAcoes; i++) habilitadas[acoes[i].id] = acoes[i].habilitada;
-  if (botao < 0 || botao >= PLR_NBTNS || !habilitadas[botao]) botao = PLR_PLAY;
+  if (botao < 0 || botao >= PLR_NBTNS || !habilitadas[botao]) botao = PLR_AUDIO;
   for (int i = 0; i < PLR_NBTNS; i++) {
     // Foco na barra: o botao fecha (antes ficava aberto sem texto).
-    float alvo = (visivel && habilitadas[i] && botao == i && !barraFoco) ? 1.0f : 0.0f;
+    float alvo = (visivel && habilitadas[i] && botao == i && !barraFoco &&
+                  rodapeFoco < 0 && !pausao_info_manual()) ? 1.0f : 0.0f;
     focoB[i] = anim_mola(focoB[i], alvo, dt,
                          alvo > focoB[i] ? NV_MOLA_FOCO : NV_MOLA_DESFOCO);
   }
@@ -5337,28 +5431,13 @@ static void seekrMiniatura(float bx, float bw, float frac, float yBarra, float a
 // rotulo vai DENTRO da pilula de foco; o do Play diz o que o OK vai fazer.
 static const char *iconeBotao(int i) {
   switch (i) {
-    case PLR_PLAY:      return tocando ? "pl_pause-f" : "pl_play-f";
-    case PLR_CC:        return "pl_captions";
-    case PLR_AUDIO:     return "pl_audio-lines";
+    case PLR_CC:        return "pl_osd_subtitles";
+    case PLR_AUDIO:     return "pl_osd_audio";
     case PLR_ASPECTO:   return "pl_ratio";
-    case PLR_FONTES:    return "pl_layers";
-    case PLR_PROXIMO:   return "pl_chevron-right";
+    case PLR_FONTES:    return "pl_osd_sources";
     case PLR_REINICIAR: return "pl_rotate-ccw";
     case PLR_NESTE:     return "pl_users";
     default:            return epE > 0 ? "pl_list-video" : "pl_film";
-  }
-}
-static const char *rotuloBotao(int i) {
-  switch (i) {
-    case PLR_PLAY:      return tocando ? "Pausar" : "Continuar";
-    case PLR_CC:        return "Legendas";
-    case PLR_AUDIO:     return "\xc3\x81udio";
-    case PLR_ASPECTO:   return "Propor\xc3\xa7\xc3\xa3o";
-    case PLR_FONTES:    return "Fontes";
-    case PLR_PROXIMO:   return "Próximo episódio";
-    case PLR_REINICIAR: return "Assistir do começo";
-    case PLR_NESTE:     return "Neste episódio";
-    default:            return ehCanal() ? "Guia" : epE > 0 ? "Epis\xc3\xb3""dios" : "Relacionados";
   }
 }
 
@@ -5403,8 +5482,8 @@ static void blocoLinha(LegBloco *bl, TxtEstilo est, const char *linha, int r, in
 // no quadro seguinte.
 static void montarBloco(const LegendaCue *c, TxtEstilo est, int r, int g, int b, LegBloco *bl) {
   char texto[768], *linha, *salva;
-  TxtFamilia fam = legfontes_caminho(0) ? TXT_FAMILIA_IMPORTADA1 : (TxtFamilia)legEstilo.familia;
-  int enf = (c->negrito || legEstilo.negrito ? TXT_ENF_NEGRITO : 0) | (c->italico ? TXT_ENF_ITALICO : 0);
+  TxtFamilia fam = TXT_FAMILIA_INTER;
+  int enf = c->negrito || legEstilo.negrito ? TXT_ENF_NEGRITO : 0;
   bl->n = 0; bl->w = 0; bl->h = 0;
   snprintf(texto, sizeof texto, "%s", c->texto);
   linha = strtok_r(texto, "\n", &salva);
@@ -5434,7 +5513,10 @@ static void desenharBloco(const LegBloco *bl, float x0, float y, float alpha, in
     // 2 direita (x0 e a borda direita).
     float x = alinha == 0 ? x0 : alinha == 1 ? x0 - l.w * .5f : x0 - l.w;
     if (legEstilo.fundo) { float fa = legEstilo.fundo * .16f * alpha; gfx_cor((GfxRect){x-18,y-6,l.w+36,l.h+12},.16f,0,0,0,fa); }
-    txt_desenhar_borda(bl->borda[i], x, y, legEstilo.borda, alpha);
+    if (legEstilo.borda == 2)
+      txt_desenhar_sombra_escala(bl->borda[i], x, y, alpha, 1.3f);
+    else
+      txt_desenhar_borda_escala(bl->borda[i], x, y, legEstilo.borda, alpha, 1.3f);
     txt_desenhar_alpha(l, x, y, alpha); y += l.h + 5;
   }
 }
@@ -5541,6 +5623,7 @@ static void desenharLegendaExternaCorpo(void);
 /* A legenda e conteudo do filme, nao interface: o brilho do player nao a toca. */
 static void desenharLegendaExterna(void) {
   const float osd = gfx_osd_mult;
+  if (player_pausa_pessoa()) return;
   gfx_osd_mult = 1.0f;
   desenharLegendaExternaCorpo();
   gfx_osd_mult = osd;
@@ -5590,8 +5673,8 @@ static void desenharLegendaPrincipal(float *topoPilha){
   // PGS decodificado pelo app (mkvass): so ha quadros quando a faixa e de imagem.
   if (overlay && imgsub_desenhar(legsync_posicao(posLegenda()) + legsync_offset_ms(legEstilo.atrasoMs) / 1000.0,
         bitmapArea.x, bitmapArea.y, bitmapArea.w, bitmapArea.h, bitmapAlpha)) return;
-  /* Authored ASS keeps its styles until the corresponding user setting
-   * changes. Size remains proportional; opacity and delay apply globally. */
+  /* ASS subtitles use SF Pro Display Semibold by default, with the real Bold
+   * face for explicit emphasis. Size, opacity and delay remain user-controlled. */
   int r, g, b;
   // F05: manual + automatico aceito, UMA vez, so para o documento dono do
   // overlay (sem ele, o manual intacto). O estilo guarda o ATRASO da pessoa
@@ -5606,28 +5689,18 @@ static void desenharLegendaPrincipal(float *topoPilha){
   if (overlay && assrender_ativo()) {
     PlrRect area = areaVideoLegenda();
     {
-      static const char *const families[] = {
-        "Inter Display", "LG Display", "Droid Sans",
-        "Montserrat", "Roboto", "Atkinson Hyperlegible Next",
-        "JetBrains Sans"
-      };
       PlainAssStyle style = {0};
-      int pct = legEstilo.tamanho, fam = legEstilo.familia;
+      int pct = legEstilo.tamanho;
       float base = baseLegendaPrincipal();
       if (pct < TXT_LEG_PCT_MIN) pct = TXT_LEG_PCT_MIN; if (pct > TXT_LEG_PCT_MAX) pct = TXT_LEG_PCT_MAX;
       style.size = (pct / 10) * 4;
-      if (fam < 0 || fam >= (int)(sizeof families / sizeof families[0])) fam = 0;
-      snprintf(style.font, sizeof style.font, "%s", families[fam]);
+      snprintf(style.font, sizeof style.font, "%s", "SF Pro Display");
       corLegenda(legEstilo.cor, &r, &g, &b);
       style.rgb = (r << 16) | (g << 8) | b;
       style.background = legEstilo.fundo >= 0 && legEstilo.fundo <= 4 ? legEstilo.fundo : 0;
       style.border = legEstilo.borda; style.bold = legEstilo.negrito;
       style.outlineRgb = (int)ajustes_leg_borda_rgb(legEstilo.corBorda);
-      style.overrides = legTocado;
-      if (assrender_fonte_local_ativa(legfontes_caminho(0))) {
-        snprintf(style.font, sizeof style.font, "%s", legfontes_nome_ass(0));
-        style.overrides |= PLAIN_ASS_FONT;
-      }
+      style.overrides = legTocado & ~(PLR_LEG_FONTE | PLR_LEG_TAMANHO);
       style.marginV = (int)(1080.f - base);
       assrender_definir_texto_estilo(&style);
       /* Plain captions follow the old screen-space layout; authored ASS
@@ -5729,7 +5802,7 @@ static void ponteiroAcordar(int a, int b) {
 static void ponteiroPlayPause(int a, int b) {
   (void)a; (void)b;
   if (ponteiro_toque()) { if (visivelAntesDoToque) visivel = 0; return; }
-  botao = PLR_PLAY; barraFoco = 0; skipFoco = 0;
+  botao = PLR_AUDIO; barraFoco = 0; skipFoco = 0;
   alternarTocando(); acordar();
 }
 static void ponteiroBotao(int i, int b) {
@@ -6222,7 +6295,7 @@ static void desenharCinema(Uint32 agora, const CatItem *c, int furou) {
   int canto = ajustes_abertura_estilo();
   float sc = canto ? 0.744f : 1.0f, lx = 96.0f, gap = canto ? 40.0f : 64.0f;
   GfxRect anel = canto ? (GfxRect){ lx, 940.0f, 44.0f, 44.0f } : (GfxRect){ cx - 28.0f, 756.0f, 56.0f, 56.0f }, ra = anel;
-  if (v <= 0.0f) return;
+  if (v <= 0.0f || (player_carregando() && !ehCanal())) return;
   if (morphDe != cine.desde) {
     morphDe = cine.desde; l0 = morphLogo; p0 = morphPlay;
     morph = !reduz && morphEm && p0.w > 0.0f && (Sint32)(cine.desde - morphEm) < 1000;
@@ -6406,6 +6479,7 @@ void player_desenhar(Uint32 agora) {
   GfxRect tela = { 0, 0, NV_TELA_W, NV_TELA_H };
   int quadroMorno = player_carregando() && !erroFonte && cacheboost_backend_quadro(3);
   int furar = (player_com_video() && !esperandoFonte) || quadroMorno;   // abrindo a fonte: sem furo, so preto
+  if (player_carregando() && !ehCanal()) furar = 0;
 #ifdef NV_SHOT_HOOKS
   if (shotSemFuro && encolhe > 0.999f) furar = 0;   // capturas: a arte faz de video
 #endif
@@ -6609,25 +6683,8 @@ void player_desenhar(Uint32 agora) {
     else snprintf(lin, sizeof lin, "%s", i18n("Sintonizando…"));
     pd.texto = lin; pd.respira = 1; pd.semFim = 1; pd.aberta = 1;
     plrilha_pedir(&pd);
-  } else if (player_carregando() && !stream_folha_aberta() && stream_folha_anim() < 0.05f &&
-             // A TELA DO DOLBY VISION substitui o cartao: sem ela, o caminho do
-             // DV mostrava "Abrindo fonte" DUAS vezes (a TV e depois o demux).
-             (!dvtela_visivel() || dvtela_variante() == DVT_VAR_DETALHADA) &&
-             // A CINEMA (#205) esta no lugar do cartao.
-             !abrecine_cinema(&cine)) {
-    // COM A FOLHA DE FONTES NA TELA o cartao fica de fora: ela e a escolha que
-    // o player espera, e o cartao no meio tapava a esquerda das primeiras
-    // linhas (foto do dono, 04/10). Escolhida a fonte, a folha sai e o cartao
-    // entra no lugar dela.
-    { PlrIlhaPedido pd;
-      abrindoAtualizar(agora);
-      memset(&pd, 0, sizeof pd);
-      pd.semFim = 1;
-      pd.centro = 1;   // cartao no meio da tela, sem relogio (dono, 03/10)
-      pd.ancoraTopo = 1;   // o conteudo acompanha o topo ao crescer/encolher
-      pd.w = 680.0f; pd.h = alturaCarregando();
-      pd.corpo = corpoCarregando;
-      plrilha_pedir(&pd); }
+  } else if (player_carregando() && !ehCanal()) {
+    abrindoAtualizar(agora);
   }
   // REBUFFER (#182 pediu um indicador): com o video ja rodando, o buffer que
   // esvazia congelava a imagem sem nenhum sinal. So o anel, e so depois de 600 ms parado — o
@@ -6638,7 +6695,20 @@ void player_desenhar(Uint32 agora) {
   // o anel por cima do logo ficava feio).
   else if (comVideo && !erroFonte && !saindo && video_bufferando_ms() >= 600 && cine.veu <= 0.01f) {
     ESCALA_INI();
-    plrui_anel_solto(NV_VTELA_W * 0.5f, NV_VTELA_H * 0.5f, 56.0f, agora, entrada);
+    {
+      GLuint tex = gif_textura_prioritaria(loaderGif, 200);
+      if (!tex) tex = tex_obter_larg(loaderGif, 200);
+      if (tex) {
+        const float d = 75.6f;
+        float cx = NV_VTELA_W * 0.5f, cy = NV_VTELA_H * 0.5f;
+        gfx_tex_aspect_atual = 1.0f;
+        gfx_rect((GfxRect){ cx - d * 0.5f, cy - d * 0.5f, d, d }, tex,
+                 GFX_ARTE, 0, 0, 0, 0.0f, 1, 1, 1, entrada);
+        gfx_tex_aspect_atual = 0.0f;
+      } else {
+        plrui_anel_solto(NV_VTELA_W * 0.5f, NV_VTELA_H * 0.5f, 56.0f, agora, entrada);
+      }
+    }
     ESCALA_FIM();
   }
   if (erroFonte && ehCanal()) {
@@ -6840,7 +6910,9 @@ void player_desenhar(Uint32 agora) {
   // em 2/3 do tempo. A ilha tambem mostra a velocidade quando nao e 1x.
   plrilha_relogio(0.0f, ehCanal() ? -1.0 : vel_tempo_real((double)(duracaoSeg - posSeg), velMed.efetiva));
   plrilha_velocidade(ehCanal() ? VEL_NORMAL : velMed.efetiva);
-  { const CatItem *ct = item(); plrilha_titulo(ct ? ct->titulo : NULL); }
+  { const CatItem *ct = item();
+    plrilha_titulo(ct ? ct->titulo : NULL);
+    plrilha_fundo(ct ? (ct->backdrop[0] ? artehero_url(ct) : ct->poster) : NULL); }
   float a = anim * entrada;
   // FOLHA ABERTA, OSD APAGADO. A folha de Fontes e a de Legendas sao vidro
   // translucido: o relogio, os selos 4K/HDR e o tempo do player apareciam
@@ -6853,6 +6925,7 @@ void player_desenhar(Uint32 agora) {
   // O que NAO e barra nem tempo (titulo, meta, botoes, relogio, selos, veu de
   // cima) segue `ac`: some na busca so com a barra (#128).
   float ac = a * cheio;
+  if (pausao_info_manual()) { a = 0.0f; ac = 0.0f; }
   if (ponteiroNoPlayer())
     ponteiro_alvo(0, 0, NV_TELA_W, NV_TELA_H, ponteiroAcordar, ponteiroPlayPause, 0, 0);
   // O botao de pular fica POR CIMA dos degrades e dos controles: desenhado
@@ -6924,17 +6997,14 @@ void player_desenhar(Uint32 agora) {
     desenharAcoesEpisodio(); return;
   }   // tocando limpo
 
-  // OS VEUS DO GLASS UI (mockup aprovado em 03/10): so dois degrades, o de
-  // cima (260, preto .52 -> 0) e o de baixo (520, .80 -> 0), pelo shader com
-  // dither (GFX_VEU_CSS): no painel de 8 bits da OLED um degrade escuro longo
-  // em faixas de gfx_cor sai em degraus. Na busca so com a barra o de baixo
-  // fica no leve (300, .60), o .veu-b.leve do mockup.
+  // Degrade inferior suave para manter o video visivel; o plano de video
+  // Android nao pode ser amostrado pelo framebuffer SDL para backdrop blur.
   // OSD = CAMADA AMPLIADA (escala.h): veus, barra, titulo, botoes, tempo e
   // selos na tela virtual. A legenda logo abaixo e conteudo do filme: ela
   // sai da escala e fica no tamanho escolhido para ela.
   { ESCALA_INI();
-    gfx_veu_css((GfxRect){ 0, NV_VTELA_H - 520.0f, NV_VTELA_W, 520.0f }, 0, 1.25f, 1.0f, 0.80f * a * cheio);
-    gfx_veu_css((GfxRect){ 0, NV_VTELA_H - 300.0f, NV_VTELA_W, 300.0f }, 0, 1.0f, 1.0f, 0.60f * a * (1.0f - cheio));
+    gfx_veu_css((GfxRect){ 0, NV_VTELA_H * 0.60f, NV_VTELA_W, NV_VTELA_H * 0.40f },
+                0, 1.08f, 1.0f, (0.44f + 0.04f * cheio) * a);
     gfx_veu_css((GfxRect){ 0, 0, NV_VTELA_W, 260.0f }, 1, 1.38f, 1.0f, 0.52f * ac);
     ESCALA_FIM(); }
 
@@ -7138,19 +7208,15 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   float desce = (1.0f - anim) * PLR_DESLIZE
               + (1.0f - eEnt) * PLR_DESLIZE * 1.8f;
 
-  // GEOMETRIA DO MOCKUP: a barra no y 902 (960 na busca so com a barra), os
-  // botoes 38 abaixo dela, o tempo na linha dos botoes, o titulo 36 acima.
-  // Tudo entre as margens da ilha (PLR_MARGEM): a barra nao vai de ponta a ponta.
+  // GEOMETRIA DO OSD: a margem do quadro segue a referencia; o logo conserva
+  // sua ancoragem original independente do bloco de titulo redesenhado.
   float ySo = ajustes_seekr_ligado() ? PLR_BARRA_Y_SEEKR : PLR_BARRA_Y_SO;
   float yCheio = transporteBarraY();
   float yBarra   = (yCheio + (ySo - yCheio) * (1.0f - cheio)) + desce;
-  float yRowTopo = yBarra + PLR_GAP_ROW;
-  float cyBotoes = yRowTopo + PLR_BTN_D * 0.5f;
-  float bx = PLR_MARGEM, bw = NV_VTELA_W - PLR_MARGEM * 2.0f;
-  float cx = PLR_MARGEM;
+  float bx = PLR_OSD_MARGEM, bw = NV_VTELA_W - PLR_OSD_MARGEM * 2.0f;
+  float cx = NV_VTELA_W * (57.0f / 1280.0f), cxLogo = PLR_MARGEM;
   float cw = bw;
-  int transporteCurto = transporteCompacto();
-  float cyTempo = transporteCurto ? yRowTopo - 16.0f : cyBotoes;
+  float cyTempo = yBarra + NV_VTELA_H * (19.0f / 720.0f);
   float frac = ehCanal()
              ? fracCanal()
              : (duracaoSeg > 0.0f ? anim_clamp(posVis / duracaoSeg, 0.0f, 1.0f) : 0.0f);
@@ -7176,174 +7242,196 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
       }
       for (i = 0; i < nCaps; i++) if (caps[i] <= 0.0f || caps[i] >= 1.0f) caps[i--] = caps[--nCaps];
     }
-    plrui_barra(bx, yBarra, bw, frac, bufFrac, barraFoco, caps, nCaps, a); }
+    plrui_barra_osd(bx, yBarra, bw, frac, bufFrac, barraFoco, caps, nCaps, a); }
 
-  // --- O TITULO: o LOGO, e o texto so na falta dele -------------------------
-  // (O dono tinha pedido texto em 2026-09; o mockup aprovado em 03/10 volta ao
-  // logo, que e o que o resto do app mostra. Logo escuro sai tingido de
-  // claro, GFX_MARCA, como no detalhe.) Embaixo do logo, a linha do episodio
-  // ("T1E3 · The Head", o codigo em negrito e o nome apagado) ou, num filme,
-  // a meta do catalogo com pontos entre os campos.
-  { float yBase = yBarra - 36.0f;
-    const char *marca = (!canalSessao && c) ? artehero_logo_sessao(c) : NULL;
+  // --- LOGO no alto; titulo e episodio ancorados no canto inferior esquerdo --
+  { const char *marca = (!canalSessao && c) ? artehero_logo_sessao(c) : NULL;
     GLuint logo = marca ? tex_obter_larg_qualquer(marca, 480) : 0;
+    float yBase = yBarra - NV_VTELA_H * (87.0f / 720.0f)
+                - (infoExpandida ? 150.0f : 0.0f);
+    const char *nome = canalSessao ? itemCanal.titulo : (c ? c->titulo : "");
+    if (logo) {
+      float ar = tex_aspecto(marca), w = 380.0f, h = ar > 0.0f ? w / ar : 100.0f;
+      if (h > 112.0f) { h = 112.0f; w = h * ar; }
+      gfx_rect((GfxRect){ cxLogo, 32.0f, w, h }, logo,
+               tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO,
+               0, 0, 0, 0, .95f, .95f, .97f, ac);
+    }
     if (!canalSessao && linhaEp[0]) {
       const char *sep = strstr(linhaEp, " \xc2\xb7 ");
-      char cod[64];
-      size_t nc = sep ? (size_t)(sep - linhaEp) : strlen(linhaEp);
-      if (nc >= sizeof cod) nc = sizeof cod - 1;
-      memcpy(cod, linhaEp, nc); cod[nc] = 0;
-      { TxtLinha l1 = txt_linha(TXT_G30B, cod, 243, 242, 239, 255);
-        TxtLinha l2 = sep ? txt_linha_corta(TXT_G30M, sep + 1, 243, 242, 239, 153, cw * 0.6f - l1.w)
-                          : (TxtLinha){ 0 };
-        yBase -= (float)l1.h;
-        txt_desenhar_alpha(l1, cx, yBase, ac);
-        if (sep) txt_desenhar_alpha(l2, cx + l1.w + 8.0f, yBase, ac);
-        yBase -= 16.0f; }
-    } else if (!canalSessao && c && c->meta[0]) {
-      // "2026 · 2h 37min · Aventura": os campos do catalogo separados por um
-      // ponto de 4 px a 40%, 21/400 a 66%.
-      char m[sizeof c->meta];
-      char *q = m, *fimp;
-      float x = cx, h = (float)txt_linha(TXT_CAPTION2, "Ag", 243, 242, 239, 168).h;
-      int prim = 1;
-      snprintf(m, sizeof m, "%s", c->meta);
-      yBase -= h;
-      while (q && *q) {
-        fimp = strstr(q, " \xc2\xb7 ");
-        if (fimp) *fimp = 0;
-        if (!*q) { q = fimp ? fimp + 4 : NULL; continue; }   // campo vazio: sem ponto solto
-        if (!prim) {
-          gfx_cor((GfxRect){ x + 10.0f, yBase + h * 0.5f - 2.0f, 4.0f, 4.0f }, 0.5f, 0.953f, 0.949f, 0.937f, 0.40f * ac);
-          x += 24.0f;
-        }
-        { TxtLinha l = txt_linha(TXT_CAPTION2, q, 243, 242, 239, 168);
-          if (x + l.w > cx + cw * 0.6f) break;
-          txt_desenhar_alpha(l, x, yBase, ac); x += l.w; }
-        prim = 0;
-        q = fimp ? fimp + 4 : NULL;
+      const char *episodio = sep ? sep + 4 : linhaEp;
+      TxtLinha serie = txt_linha_corta(TXT_G28M, nome, 255, 255, 255, 214, cw * 0.55f);
+      TxtLinha sombraSerie = txt_linha_corta(TXT_G28M, nome, 0, 0, 0, 255, cw * 0.55f);
+      TxtLinha tituloEp = txt_linha_corta(TXT_G64B, episodio, 255, 255, 255, 255, cw * 0.62f);
+      TxtLinha sombraEp = txt_linha_corta(TXT_G64B, episodio, 0, 0, 0, 255, cw * 0.62f);
+      if (tituloEp.w > 0) {
+        float yTitulo = yBarra - NV_VTELA_H * (44.0f / 720.0f)
+                      - (infoExpandida ? 150.0f : 0.0f)
+                      - (float)tituloEp.h * 0.5f;
+        txt_desenhar_borda(sombraEp, cx, yTitulo, 2, ac * 0.24f);
+        txt_desenhar_alpha(tituloEp, cx, yTitulo, ac);
+        yBase = yTitulo;
+      }
+      if (serie.w > 0) {
+        float xSerie = NV_VTELA_W * (63.0f / 1280.0f);
+        float ySerie = yBarra - NV_VTELA_H * (87.0f / 720.0f)
+                     - (infoExpandida ? 150.0f : 0.0f)
+                     - (float)serie.h * 0.5f;
+        txt_desenhar_borda(sombraSerie, xSerie, ySerie, 2, ac * 0.18f);
+        txt_desenhar_alpha(serie, xSerie, ySerie, ac);
+        yBase = ySerie;
       }
       yBase -= 12.0f;
-    }
-    // A fileira de formato (Ajustes > Posicao do formato no player): EMBAIXO,
-    // entre a meta e o titulo (o logo sobe junto). A posicao "Original", o canto
-    // de cima, e desenhada la embaixo, junto da ilha.
-    { float hfF = ajustes_plr_formato_pos() == PLR_POS_ABAIXO ? fileiraFormato(agora, cx, 0.0f, ac, 1, NULL) : 0.0f;
-      if (hfF > 0.0f) { yBase -= hfF; fileiraFormato(agora, cx, yBase, ac, 0, NULL); yBase -= 14.0f; } }
-    if (logo) {
-      float ar = tex_aspecto(marca), w = 480.0f, h = ar > 0.0f ? w / ar : 150.0f;
-      if (h > 150.0f) { h = 150.0f; w = h * ar; }
-      gfx_rect((GfxRect){ cx, yBase - h, w, h }, logo,
-               tex_marca_escura(marca) ? GFX_MARCA : GFX_TEXTO, 0, 0, 0, 0, .95f, .95f, .97f, ac);
     } else {
-      const char *nome = canalSessao ? itemCanal.titulo : (c ? c->titulo : "");
-      if (nome && nome[0]) {
-        TxtLinha lt = txt_linha_corta(TXT_PLR_TITULO, nome, 255, 255, 255, 255, cw * 0.62f);
-        txt_desenhar_alpha(lt, cx, yBase - (float)lt.h, ac);
+      if (!canalSessao && c && c->meta[0]) {
+        TxtLinha meta = txt_linha_corta(TXT_G22M, c->meta, 243, 242, 239, 168, cw * 0.58f);
+        yBase -= (float)meta.h;
+        txt_desenhar_alpha(meta, cx, yBase, ac);
+        yBase -= 10.0f;
       }
-    } }
+      if (nome && nome[0]) {
+        TxtLinha titulo = txt_linha_corta(TXT_G62B, nome, 255, 255, 255, 255, cw * 0.62f);
+        yBase -= (float)titulo.h;
+        txt_desenhar_alpha(titulo, cx, yBase, ac);
+        yBase -= 12.0f;
+      }
+    }
+    // Preserva o ajuste de selos abaixo do titulo; a posicao de canto continua
+    // no alto, oposta a ilha do relogio.
+    { float hfF = ajustes_plr_formato_pos() == PLR_POS_ABAIXO ? fileiraFormato(agora, cx, 0.0f, ac, 1, NULL) : 0.0f;
+      if (hfF > 0.0f) { yBase -= hfF; fileiraFormato(agora, cx, yBase, ac, 0, NULL); } }
+    if (infoExpandida && c) {
+      ExResumo resumo;
+      const char *sinopse = c->sinopse;
+      if ((!sinopse || !sinopse[0]) && c->imdb[0] &&
+          extras_resumo_obter(c->imdb, &resumo) && resumo.sinopse[0])
+        sinopse = resumo.sinopse;
+      if (!sinopse || !sinopse[0]) sinopse = i18n("Carregando descrição…");
+      txt_bloco(TXT_G20M, sinopse, 243, 242, 239, cx, yBase - 4.0f,
+                cw * 0.58f, 30.0f, ac * 0.82f, 4);
+    }
+  }
   // Depois do titulo: a miniatura fica POR CIMA dele enquanto a pessoa procura.
   seekrMiniatura(bx, bw, frac, yBarra, a);
 
-  // --- fileira de BOTOES ---------------------------------------------------
-  // Discos de 68 no material da ilha; o focado vira PILULA cheia no acento com
-  // o NOME DENTRO (o rotulo solto embaixo caia em y~1042, zona de overscan). A
-  // largura acompanha a mola do foco, entao os vizinhos andam junto.
-  // Com o foco na barra a fileira desce PLR_DESLIZE/2 e apaga (`fileira`).
+  // --- acoes no canto inferior direito, alinhadas ao titulo -----------------
   if (fileira > 0.01f) {
-    float x = cx, af = ac * fileira, dy = (1.0f - fileira) * PLR_DESLIZE * 0.5f;
-    PlrAcao acoes[PLR_NBTNS]; int nAcoes = transporteAcoes(acoes);
-    int toque = transporteToque(), duas = transporteDuasLinhas(), primeira = transportePrimeiraLinha();
-    float celulaH = transporteCelulaH(), espaco = 12.0f / gfx_escala_ui();
-    float diametro = toque ? (PLR_TOQUE_CELULA - 16.0f) / gfx_escala_ui() : transporteCurto ?
-        fminf(PLR_BTN_D, (cw - (nAcoes - 1) * PLR_BTN_GAP) / nAcoes) : PLR_BTN_D;
-    float yRow = yRowTopo + dy;
+    float af = ac * fileira;
+    float dy = (1.0f - fileira) * PLR_DESLIZE * 0.5f;
+    PlrAcao acoes[PLR_NBTNS];
+    const float centros[3] = { 1091.0f, 1150.0f, 1210.0f };
+    int nAcoes = transporteAcoes(acoes), toque = transporteToque();
+    float escala = gfx_escala_ui();
+    float diametro = toque ? PLR_TOQUE_CELULA * 0.68f / escala
+                           : NV_VTELA_H * (43.0f / 720.0f);
+    float gap = toque ? 12.0f / escala : NV_VTELA_H * (16.0f / 720.0f);
+    float larguraGrupo = toque ? cw * 0.46f : diametro * 3.0f + gap * 2.0f;
+    float centroY = yBarra - NV_VTELA_H * (41.0f / 720.0f) + dy;
+    float yLinha = centroY - diametro * 0.5f;
     for (int j = 0; j < nAcoes; j++) {
       int i = acoes[j].id, habilitada = acoes[j].habilitada;
-      float f = habilitada ? focoB[i] : 0.0f, alpha = habilitada ? af : af * 0.35f;
-      const char *ic = iconeBotao(i), *rot = rotuloBotao(i);
-      TxtLinha lr = txt_linha(TXT_G21B, rot, 0, 0, 0, 255);
-      float wCheio = 22.0f + 30.0f + 12.0f + (float)lr.w + 28.0f;
-      float w = transporteCurto ? diametro : PLR_BTN_D + (wCheio - PLR_BTN_D) * f;
-      GfxRect r = { x, yRow, w, diametro }, alvo = r;
+      float f = (habilitada && rodapeFoco < 0 && !pausao_info_manual())
+                  ? focoB[i] : 0.0f;
+      float alpha = habilitada ? af : af * 0.35f;
+      const char *ic = iconeBotao(i);
+      float xGrupo = bx + bw - larguraGrupo;
+      float x = toque ? xGrupo + j * (larguraGrupo / 3.0f)
+                      : NV_VTELA_W * (centros[j] / 1280.0f) - diametro * 0.5f;
+      GfxRect r = { x, yLinha, diametro, diametro }, alvo = r;
       if (toque) {
-        int linha = duas && j >= primeira, inicio = linha ? primeira : 0;
-        int colunas = duas ? (linha ? nAcoes - primeira : primeira) : nAcoes;
-        float celulaW = cw / colunas;
-        alvo = (GfxRect){cx + (j - inicio) * celulaW, yRow + linha * (celulaH + espaco), celulaW, celulaH};
+        float celulaW = larguraGrupo / 3.0f;
+        float celulaH = PLR_TOQUE_CELULA / escala;
+        alvo = (GfxRect){xGrupo + j * celulaW, centroY - celulaH * 0.5f,
+                         celulaW, celulaH};
         r = (GfxRect){alvo.x + (celulaW - diametro) * 0.5f,
                       alvo.y + (celulaH - diametro) * 0.5f, diametro, diametro};
       }
-      float cyB = r.y + r.h * 0.5f;
-      int tinta = (int)(242.0f + (plrui_tinta() - 242.0f) * f);
-      float k = tinta / 255.0f;
-      if (f > 0.02f) plrui_pilula_foco(r, alpha * f);
-      if (f < 0.98f) plrui_disco_osd(r, alpha * (1.0f - f));
+      float tamanho = NV_VTELA_H * (30.0f / 720.0f);
       if (ponteiroNoPlayer() && af > 0.3f)
         ponteiro_alvo(alvo.x, alvo.y, alvo.w, alvo.h, habilitada ? ponteiroBotao : NULL,
                       habilitada ? ponteiroAtivarBotao : ponteiroBotaoInativo, i, 0);
-      { float tamanho = toque ? 64.0f / gfx_escala_ui() : 30.0f;
-        float ix = transporteCurto ? r.x + (diametro - tamanho) * 0.5f :
-          x + (PLR_BTN_D - 30.0f) * 0.5f + (22.0f - (PLR_BTN_D - 30.0f) * 0.5f) * f;
-        gfx_icone((GfxRect){ ix, cyB - tamanho * 0.5f, tamanho, tamanho }, ic, k, k, k, alpha * 0.96f);
-        if (!transporteCurto && f > 0.05f) {
-          TxtLinha l = txt_linha(TXT_G21B, rot, tinta, tinta, tinta, 255);
-          gfx_recorte(r.x, r.y, r.w, r.h);
-          txt_desenhar_alpha(l, ix + 30.0f + 12.0f, cyB - (float)l.h * 0.5f, af * f);
-          gfx_sem_recorte();
-        } }
-      if (!toque) x += w + PLR_BTN_GAP;
-    }
-    if (transporteCurto && !barraFoco && transporteHabilitado(botao)) {
-      char atual[24], dur[24], total[32];
-      plrui_tempo(atual, sizeof atual, posVisSolto ? posVis : posSeg);
-      plrui_tempo(dur, sizeof dur, duracaoSeg); snprintf(total, sizeof total, "/ %s", dur);
-      float reserva = txt_largura(TXT_G22M, atual) + txt_largura(TXT_G22M, total) + 32.0f;
-      if (cw > reserva) {
-        TxtLinha l = txt_linha_corta(TXT_G21B, rotuloBotao(botao), 243, 242, 239, 235, cw - reserva);
-        txt_desenhar_alpha(l, cx, cyTempo - (float)l.h * 0.5f, af);
+      if (f > 0.001f) {
+        GfxRect hover = { r.x - r.w * 0.1f, r.y - r.h * 0.1f,
+                          r.w * 1.2f, r.h * 1.2f };
+        gfx_cor(hover, 0.5f, 1, 1, 1, alpha * 0.2574f * f);
       }
+      gfx_icone((GfxRect){r.x + (r.w - tamanho) * 0.5f,
+                          r.y + (r.h - tamanho) * 0.5f, tamanho, tamanho},
+                ic, 1, 1, 1, alpha);
     }
   }
 
   // --- tempo -----------------------------------------------------------------
-  // Com o OSD inteiro: "1:12:40 / 2:37:00" na linha dos botoes, o decorrido
-  // claro (24/600 a 92%) e "/ total" apagado. Na busca so com a barra: o
-  // decorrido a esquerda e, a direita, o que falta ("-1:16:40") — ou o total,
-  // com o Seekr, cuja ilha ja diz o que falta.
+  // Tempo decorrido e restante ficam em lados opostos, sob a barra.
   {
     char t1[24], t2[32], d[24];
     if (ehCanal()) {
       TxtLinha l = txt_linha(TXT_ILHA_NOME, i18n("AO VIVO"), 243, 242, 239, 235);
-      txt_desenhar_alpha(l, cx + cw - l.w, cyTempo - (float)l.h * 0.5f, a);
+      txt_desenhar_alpha(l, cx, cyTempo, a);
     } else {
       plrui_tempo(t1, sizeof t1, posVisSolto ? posVis : posSeg);
       plrui_tempo(d, sizeof d, duracaoSeg);
-      snprintf(t2, sizeof t2, "/ %s", d);
-      if (cheio > 0.01f) {
-        TxtEstilo estilo = transporteCurto ? TXT_G22M : TXT_ILHA_NOME;
-        TxtLinha l2 = txt_linha(estilo, t2, 243, 242, 239, 128);
-        TxtLinha l1 = txt_linha(estilo, t1, 243, 242, 239, 235);
-        float xr = cx + cw - l2.w, y = cyTempo - (float)l1.h * 0.5f;
-        txt_desenhar_alpha(l2, xr, y, a * cheio);
-        txt_desenhar_alpha(l1, xr - 8.0f - l1.w, y, a * cheio);
-#ifdef NV_TPK
-        if (vooAtivo && !scrubbing) plrui_anel(xr - 8.0f - l1.w - 24.0f, cyTempo, 24.0f, 0, agora, a * cheio);
-#endif
-      }
-      if (cheio < 0.99f) {
-        char r[32];
-        TxtLinha l1 = txt_linha(TXT_ILHA_NOME, t1, 243, 242, 239, 235), l2;
-        if (ajustes_seekr_ligado()) snprintf(r, sizeof r, "%s", d);
-        else { char f[24]; plrui_tempo(f, sizeof f, duracaoSeg - posSeg); snprintf(r, sizeof r, "\xe2\x88\x92%s", f); }
-        l2 = txt_linha(TXT_ILHA_NOME, r, 243, 242, 239, 128);
-        txt_desenhar_alpha(l1, cx, yBarra + 32.0f, a * (1.0f - cheio));
+      if (ajustes_seekr_ligado()) snprintf(t2, sizeof t2, "%s", d);
+      else { char f[24]; plrui_tempo(f, sizeof f, duracaoSeg - posSeg);
+        snprintf(t2, sizeof t2, "-%s", f); }
+      {
+        float opacidade = cheio > 0.01f ? cheio : 1.0f - cheio;
+        TxtLinha l1 = txt_linha(TXT_G28M, t1, 255, 255, 255, 191);
+        TxtLinha l2 = txt_linha(TXT_G28M, t2, 255, 255, 255, 191);
+        float y = cyTempo - (float)l1.h * 0.5f;
+        float x1 = bx + bw * frac - (float)l1.w * 0.5f;
+        float gapIndicador = NV_VTELA_W * (11.0f / 1280.0f);
+        float diametroIndicador = NV_VTELA_H * (20.0f / 720.0f);
+        float larguraGrupo = (float)l1.w + gapIndicador + diametroIndicador;
+        float xMin = bx, xMax = bx + bw - larguraGrupo;
+        if (xMax < xMin) xMax = xMin;
+        if (x1 < xMin) x1 = xMin;
+        if (x1 > xMax) x1 = xMax;
+        txt_desenhar_alpha(l1, x1, y, a * opacidade);
+        txt_desenhar_alpha(l2, bx + bw - (float)l2.w, y, a * opacidade);
+        if (duracaoSeg > 0.0f) {
+          float indicadorX = x1 + (float)l1.w + gapIndicador;
+          GfxRect anel = { indicadorX, cyTempo - diametroIndicador * 0.5f,
+                           diametroIndicador, diametroIndicador };
+          gfx_anel(anel, 0.5f, 1.0f, 1, 1, 1, 0.80f * a * opacidade);
+          gfx_icone((GfxRect){ indicadorX + diametroIndicador * 0.25f,
+                               anel.y + diametroIndicador * 0.24f,
+                               diametroIndicador * 0.50f, diametroIndicador * 0.52f },
+                    player_pausado() ? "pl_play-f" : "pl_pause-f",
+                    1, 1, 1, 0.80f * a * opacidade);
+        }
 #ifdef NV_TPK
         if (vooAtivo && !scrubbing)
-          plrui_anel(cx + l1.w + 26.0f, yBarra + 32.0f + l1.h * 0.5f, 24.0f, 0, agora, a * (1.0f - cheio));
+          plrui_anel(cx + l1.w + 8.0f, cyTempo, 20.0f, 0, agora, a * opacidade);
 #endif
-        txt_desenhar_alpha(l2, cx + cw - l2.w, yBarra + 32.0f, a * (1.0f - cheio));
       }
+    }
+  }
+
+  // Abas simples no canto inferior esquerdo, abaixo da linha do tempo.
+  if (!ehCanal() && cheio > 0.95f) {
+    const char *rotulos[PLR_NTABS] = {
+      i18n("Informações"), i18n("Recomendado"), i18n("A seguir")
+    };
+    TxtLinha textos[PLR_NTABS];
+    float xTab = bx;
+    float yTab = NV_VTELA_H * (673.0f / 720.0f) + desce;
+    float gap = NV_VTELA_W * (41.0f / 1280.0f);
+    for (int i = 0; i < PLR_NTABS; i++) {
+      GfxRect alvo;
+      textos[i] = txt_linha(TXT_G34B, rotulos[i], 255, 255, 255, 255);
+      alvo = (GfxRect){ xTab - 16.0f, yTab - (float)textos[i].h * 0.5f - 10.0f,
+                        (float)textos[i].w + 32.0f, (float)textos[i].h + 20.0f };
+      if (rodapeFoco == i) {
+        GfxRect hover = { alvo.x - alvo.w * 0.15f, alvo.y - alvo.h * 0.15f,
+                          alvo.w * 1.3f, alvo.h * 1.3f };
+        gfx_cor(hover, 0.5f, 1, 1, 1, ac * 0.612f);
+      }
+      if (ponteiroNoPlayer() && a > 0.3f)
+        ponteiro_alvo(alvo.x, alvo.y, alvo.w, alvo.h, ponteiroRodapeFoco,
+                      ponteiroRodapeAtivar, i, 0);
+      txt_desenhar_alpha(textos[i], xTab, yTab - (float)textos[i].h * 0.5f, ac);
+      xTab += (float)textos[i].w + gap;
     }
   }
 
@@ -7354,14 +7442,6 @@ static void desenharOsdCorpo(Uint32 agora, float a, float ac, const CatItem *c) 
   // POSICAO "canto" da fileira de formato (Ajustes > Posicao do formato no
   // player): no alto, no canto OPOSTO ao da ilha, centrada na altura dela, no
   // estilo escolhido. As outras posicoes saem do bloco do titulo, acima.
-  if (ajustes_plr_formato_pos() == PLR_POS_CANTO) {
-    float lw = 0.0f, hf = fileiraFormato(agora, 0.0f, 0.0f, ac, 1, &lw);
-    if (hf > 0.0f) {
-      float xx = plrilha_direita() ? NV_ILHA_MARGEM_D : NV_VTELA_W - NV_ILHA_MARGEM_D - lw;
-      fileiraFormato(agora, xx, NV_ILHA_Y + (56.0f - hf) * 0.5f + desce, ac, 0, NULL);
-    }
-  }
-
   // POR CIMA DE TUDO: o painel de pos-reproducao e o mais recente na tela.
   // Ancorado pela MESMA base do painel de pausa, para nao cair sobre a barra.
 

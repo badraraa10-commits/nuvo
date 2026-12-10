@@ -1356,7 +1356,7 @@ static void desenhaPin(void) {
     } else {
       gfx_cor(r, NV_RAIO_PILL, 1.0f, 1.0f, 1.0f, 0.09f * a);
     }
-    l = txt_linha(TXT_TITULO3, ROT[i], f ? 255 : 214, f ? 255 : 216, f ? 255 : 224, 255);
+    l = txt_linha(TXT_G30B, ROT[i], f ? 255 : 214, f ? 255 : 216, f ? 255 : 224, 255);
     txt_desenhar_alpha(l, r.x + (r.w - l.w) * 0.5f, r.y + (r.h - l.h) * 0.5f, a);
   }
 }

@@ -41,7 +41,7 @@ static void ok(int c, const char *o) { printf("%s %s\n", c ? "ok   " : "FALHA", 
 
 #define CAB(rx, ry) "[Script Info]\nScriptType: v4.00+\nPlayResX: " #rx "\nPlayResY: " #ry "\nScaledBorderAndShadow: yes\n\n" \
   "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" \
-  "Style: Default,Inter Display,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,20,1\n\n" \
+  "Style: Default,SF Pro Display,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,2,10,10,20,1\n\n" \
   "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
 static const char *DOC43 = CAB(640, 480)
   "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\an7\\pos(64,48)}PLACA\n"
@@ -72,12 +72,12 @@ static int caixa(double t) {
 }
 
 int main(void) {
-  size_t tf; char *fonte = ler("deploy/app/fonts/InterDisplay-Regular.ttf", &tf);
+  size_t tf; char *fonte = ler("deploy/app/fonts/SFProDisplay-Regular.ttf", &tf);
   unsigned g = 11;
   float larg1, centro1;
   if (!fonte) { printf("fonte ausente\n"); return 2; }
   assrender_geracao(g); assrender_limpar_fontes();
-  assrender_adicionar_fonte("InterDisplay-Regular.ttf", fonte, tf);
+  assrender_adicionar_fonte("SFProDisplay-Regular.ttf", fonte, tf);
 
   printf("[1] 4:3 na tela 16:9: video em x 240..1680\n");
   ok(assrender_carregar(DOC43, strlen(DOC43), g) == 1, "documento 4:3 carregado");

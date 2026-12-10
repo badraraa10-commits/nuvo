@@ -36,7 +36,6 @@ typedef struct {
   char chave[288];
   unsigned long hash;   // FNV-1a da chave, para pular o strcmp
   TxtLinha linha;
-  float larg;           // txt_tracking: a largura com o espacamento
   unsigned long uso;
   unsigned long quadroUso;
   int ocupado;
@@ -91,32 +90,22 @@ static TTF_Font *fontesCam[TXT_NCAM][TXT_FAMILIA_N][TXT_NFONTES];
 static TxtFamilia fonteInterface = TXT_FAMILIA_INTER;
 static TxtFamilia fonteInterfaceFallback = TXT_FAMILIA_INTER;
 
-// Os arquivos TTF dos tres pesos, LIDOS UMA VEZ e mantidos vivos enquanto o app
-// vive: as faces do FreeType leem deles sob demanda, entao liberar aqui e
-// leitura de memoria liberada no primeiro glifo novo. Sao ~900 KB no total.
+// Os arquivos TTF dos tres pesos da interface, LIDOS UMA VEZ e mantidos vivos
+// enquanto o app vive: as faces do FreeType leem deles sob demanda, entao
+// liberar aqui e leitura de memoria liberada no primeiro glifo novo.
 // `donoPeso` marca quais ponteiros sao proprios: pesos que apontam para o mesmo
 // arquivo compartilham o buffer e so um deles libera.
-static unsigned char *bytesPeso[TXT_FAMILIA_N][3];
-static size_t         tamPeso[TXT_FAMILIA_N][3];
-static int            donoPeso[TXT_FAMILIA_N][3];
+static unsigned char *bytesPeso[TXT_FAMILIA_N][5];
+static size_t         tamPeso[TXT_FAMILIA_N][5];
+static int            donoPeso[TXT_FAMILIA_N][5];
 static int            familiaCarregada[TXT_FAMILIA_N];
 static int            familiaTentada[TXT_FAMILIA_N];
-static char           caminhoPeso[TXT_FAMILIA_N][3][512];
+static char           caminhoPeso[TXT_FAMILIA_N][5][512];
 // O RWops de cada estilo. Guardado porque abrimos com freesrc=0 (o buffer e
 // compartilhado, a fonte nao pode fecha-lo) e alguem tem de fechar em
 // txt_encerrar.
 static SDL_RWops     *rwFonteCam[TXT_NCAM][TXT_FAMILIA_N][TXT_NFONTES];
 #define rwFonte (rwFonteCam[camada])
-// A JetBrains Mono do registro (PESO_MONO_R/B): dois arquivos lidos uma vez, na
-// primeira familia que abrir um estilo TXT_MONO*, e vivos ate txt_encerrar.
-// O TERCEIRO e o numeral fino do relogio da tela de descanso (PESO_FINO,
-// fonts/Montserrat-ExtraLight-Relogio.ttf, so digitos e ':'), pelo mesmo
-// caminho: um arquivo, em toda familia.
-static char           caminhoMono[3][512];
-static unsigned char *bytesMono[3];
-static size_t         tamMono[3];
-static int            monoTentada[3];
-
 // Le o arquivo inteiro para um buffer novo. NULL se nao abrir.
 static unsigned char *lerTudo(const char *caminho, size_t *tam) {
   FILE *f = fopen(caminho, "rb");
@@ -135,16 +124,21 @@ static unsigned char *lerTudo(const char *caminho, size_t *tam) {
   *tam = (size_t)n;
   return b;
 }
-// Pesos de fontes legadas que não têm três faces reais usam síntese. Fontes
-// novas e Inter carregam as faces reais, uma família por vez e sob demanda.
+// Os metadados de peso em ESTILOS continuam documentando o desenho original,
+// mas toda linha agora usa a face SF Pro Display Bold, como o título de login.
 #define TXT_LEG_N (TXT_LEG_300 - TXT_LEG_50 + 1)
-static TTF_Font *fontesLegendaLGCam[TXT_NCAM][TXT_LEG_N];
-#define fontesLegendaLG (fontesLegendaLGCam[camada])
+static TTF_Font *fontesLegendaSemiboldCam[TXT_NCAM][TXT_LEG_N];
+#define fontesLegendaSemibold (fontesLegendaSemiboldCam[camada])
+static SDL_RWops *rwLegendaSemiboldCam[TXT_NCAM][TXT_LEG_N];
+static unsigned char *bytesLegendaSemibold;
+static size_t tamLegendaSemibold;
+static unsigned char tentouCarregarLegendaSemibold;
 static int avisoFallback[TXT_FAMILIA_N];
-static unsigned char tentouLegendaLGCam[TXT_NCAM][TXT_LEG_N];
-#define tentouLegendaLG (tentouLegendaLGCam[camada])
+static unsigned char tentouLegendaSemiboldCam[TXT_NCAM][TXT_LEG_N];
+#define tentouLegendaSemibold (tentouLegendaSemiboldCam[camada])
+static char caminhoLegendaSemibold[512];
 const char *const TXT_FAMILIAS_PT[TXT_FAMILIA_N] = {
-  "Inter", "LG Display", "Droid Sans", "Montserrat", "Roboto",
+  "SF Pro Display", "LG Display", "Droid Sans", "Montserrat", "Roboto",
   "Atkinson Hyperlegible Next", "JetBrains Sans"
 };
 
@@ -161,9 +155,9 @@ static void limparCacheTexto(void) {
 }
 
 void txt_definir_fonte_interface(TxtFamilia familia) {
-  if (familia < TXT_FAMILIA_INTER || (familia >= TXT_FAMILIA_N && familia != TXT_FAMILIA_IMPORTADA_UI) ||
-      familia == fonteInterface) return;
-  fonteInterface = familia;
+  (void)familia;
+  if (fonteInterface == TXT_FAMILIA_INTER) return;
+  fonteInterface = TXT_FAMILIA_INTER;
   limparCacheTexto();
 }
 
@@ -231,46 +225,16 @@ double txt_ms = 0.0;
 // diferenca antes/depois de desenhar: zero = tudo o que foi pedido existe.
 int    txt_pendentes = 0;
 
-// Peso por estilo. Cada peso e um ARQUIVO de verdade da Inter Display
-// (Regular 400, Medium 500, Bold 700) — nao ha passada repetida nem
-// deslocamento sub-pixel para simular peso. O negrito sintetico
-// (TTF_SetFontStyle) so entra nas familias de RESERVA (LG, Droid), que nao tem
-// arquivo Bold proprio; ver o `if (c > 0 && ...)` em txt_iniciar. Isso importa
-// porque negrito sintetico engorda os tracos sem redesenhar nada, e ao lado de
-// um Bold de verdade a diferenca aparece logo nos titulos grandes.
-//
-// COMO O PESO 600 DO WEB E RESOLVIDO, e por que nao ha um valor unico.
-// A Inter embarcada nao tem SemiBold, e acrescentar o arquivo esta fora de
-// questao (o ipk ja tem 166 MB). Sobra escolher entre Medium (erra 100 para
-// baixo) e Bold (erra 100 para cima), e a escolha e OPTICA, nao aritmetica:
-//
-//   texto CLARO sobre fundo escuro parece mais fino do que e  -> Bold
-//   texto ESCURO sobre pilula clara parece mais grosso do que e -> Medium
-//
-// Por isso `.home-row-title` (600, branco no escuro) fica em Bold e
-// `.series-primary-btn` (600, preto na pilula branca de 96px) fica em Medium.
-// Sao dois destinos diferentes para o mesmo 600 de propósito, e nao um
-// descuido — sem a regra escrita aqui, a proxima pessoa "conserta" um dos dois
-// e desalinha a tela.
-enum { PESO_REGULAR, PESO_MEDIUM, PESO_BOLD,
-       // A MONO DO REGISTRO (JetBrains Mono, OFL, fonts/JetBrainsMonoNL-*.ttf, a variante SEM ligaduras: o "->" do log tem de sair como dois caracteres).
-       // Nao e uma familia escolhivel: e a mesma em toda familia, porque so as
-       // linhas do log a usam e uma coluna de log so alinha em monoespacada.
-       // Sem o arquivo, o estilo cai no Regular/Bold da familia (ver
-       // carregarFamilia) — o texto continua legivel, so desalinha.
-       PESO_MONO_R, PESO_MONO_B,
-       // Numeral fino do relogio da tela de descanso (descanso.c). Sem o
-       // arquivo cai no Regular da familia.
-       PESO_FINO };
+// Map style weights directly to the supplied SF Pro faces; only real font
+// faces are used, never synthetic bold/italic effects.
+enum { PESO_LIGHT, PESO_REGULAR, PESO_MEDIUM, PESO_SEMIBOLD, PESO_BOLD };
 static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { NV_FT_TITULO1,  PESO_BOLD   },   // titulo do filme na tela de detalhe
   // ERA PESO_REGULAR, pelo cabecalho espacado da pagina de titulo do app da
   // Apple. Esse cabecalho NAO EXISTE MAIS: a tela de detalhe do web e um
   // documento rolavel sem cabecalho fixo, e o do app da Apple saiu do port.
-  // Hoje TXT_TITULO2 e usado so por "Biblioteca" (.library-page-title 56/600) e
-  // pelos titulos de estado vazio da busca e da biblioteca — os TRES em peso
-  // 600 no web. Regular errava 200 para baixo em todos.
-  { NV_FT_TITULO2,  PESO_BOLD    },  // .library-page-title e estados vazios
+  // Hoje TXT_TITULO2 e usado so por titulos de peso 600.
+  { NV_FT_TITULO2,  PESO_SEMIBOLD }, // .library-page-title e estados vazios
   { NV_FT_TITULO3,  PESO_BOLD   },   // nome dentro do card destaque
   { NV_FT_HEADLINE, PESO_MEDIUM },   // cabecalho de fileira
   { NV_FT_BODY,     PESO_MEDIUM },   // rotulo de botao, titulo de episodio
@@ -286,23 +250,17 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   // herdam o normal).
   { NV_FT_PLR_TITULO, PESO_BOLD    },
   { NV_FT_PLR_CORPO,  PESO_REGULAR },
-  { NV_FT_ROW_TITULO, PESO_BOLD    },  // .home-row-title (600)
-  // Linha secundaria do hero em tela cheia. 600 sobre fundo escuro: Bold,
-  // pela mesma regra optica ja escrita acima.
-  { NV_FT_HERO_SEC,   PESO_BOLD    },
-  // Tela de detalhe, medidos no app web. O peso 600 do rotulo do botao nao
-  // existe no pacote da Inter embarcada (so Regular, Medium e Bold): fica em
-  // MEDIUM, que erra 100 para baixo, e nao em Bold, que erraria 100 para cima e
-  // engorda visivelmente numa pilula clara de 96px de altura.
-  { NV_FT_DET_BOTAO, PESO_MEDIUM  },
+  { NV_FT_ROW_TITULO, PESO_SEMIBOLD }, // .home-row-title (600)
+  { NV_FT_HERO_SEC,   PESO_SEMIBOLD }, // linha secundaria do hero (600)
+  { NV_FT_DET_BOTAO, PESO_SEMIBOLD },  // .series-primary-btn (600)
   { NV_FT_DET_META,  PESO_REGULAR },
   { NV_FT_DET_SIN,   PESO_REGULAR },
   { NV_FT_DET_META2, PESO_REGULAR },
   { NV_FT_HERO_META, PESO_MEDIUM  },   // .home-modern-hero-meta-line (21/500)
   { NV_FT_HERO_SIN,  PESO_REGULAR },   // .home-hero-description (22/400)
-  { NV_FT_PG_RELOGIO, PESO_MEDIUM  },  // .player-clock (26/600)
+  { NV_FT_PG_RELOGIO, PESO_SEMIBOLD }, // .player-clock (26/600)
   { NV_FT_PG_FIM,     PESO_REGULAR },  // .player-ends-at (20/400)
-  { NV_FT_PG_ROTULO,  PESO_MEDIUM  },  // .player-parental-label (22/600)
+  { NV_FT_PG_ROTULO,  PESO_SEMIBOLD }, // .player-parental-label (22/600)
   { NV_FT_PG_GRAV,    PESO_REGULAR },  // .player-parental-severity (22/400)
   // ESCALA DOS PAINEIS (30/09, revisao de proporcao): titulo 34, item 26,
   // apoio 22 (NV_FT_PG_FIM). Eram 36 Regular / 24 Bold / 20: o item em Bold
@@ -313,40 +271,40 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { 23, PESO_REGULAR },             // temporada e nome do episodio
   { 20, PESO_MEDIUM },              // tempo restante no badge do card
   { 110, PESO_BOLD },               // posição real no ranking
-  { 20, PESO_REGULAR }, { 24, PESO_REGULAR }, { 28, PESO_REGULAR },
-  { 32, PESO_REGULAR }, { 36, PESO_REGULAR }, { 40, PESO_REGULAR },
-  { 44, PESO_REGULAR }, { 48, PESO_REGULAR }, { 52, PESO_REGULAR },
-  { 56, PESO_REGULAR }, { 60, PESO_REGULAR }, { 64, PESO_REGULAR },
-  { 68, PESO_REGULAR }, { 72, PESO_REGULAR }, { 76, PESO_REGULAR },
-  { 80, PESO_REGULAR },
-  { 84, PESO_REGULAR }, { 88, PESO_REGULAR }, { 92, PESO_REGULAR },
-  { 96, PESO_REGULAR }, { 100, PESO_REGULAR },   // 210..250% (#335)
-  { 104, PESO_REGULAR }, { 108, PESO_REGULAR }, { 112, PESO_REGULAR },
-  { 116, PESO_REGULAR }, { 120, PESO_REGULAR },  // 260..300% (#439)
+  { 20, PESO_SEMIBOLD }, { 24, PESO_SEMIBOLD }, { 28, PESO_SEMIBOLD },
+  { 32, PESO_SEMIBOLD }, { 36, PESO_SEMIBOLD }, { 40, PESO_SEMIBOLD },
+  { 44, PESO_SEMIBOLD }, { 48, PESO_SEMIBOLD }, { 52, PESO_SEMIBOLD },
+  { 56, PESO_SEMIBOLD }, { 60, PESO_SEMIBOLD }, { 64, PESO_SEMIBOLD },
+  { 68, PESO_SEMIBOLD }, { 72, PESO_SEMIBOLD }, { 76, PESO_SEMIBOLD },
+  { 80, PESO_SEMIBOLD },
+  { 84, PESO_SEMIBOLD }, { 88, PESO_SEMIBOLD }, { 92, PESO_SEMIBOLD },
+  { 96, PESO_SEMIBOLD }, { 100, PESO_SEMIBOLD }, // 210..250% (#335)
+  { 104, PESO_SEMIBOLD }, { 108, PESO_SEMIBOLD }, { 112, PESO_SEMIBOLD },
+  { 116, PESO_SEMIBOLD }, { 120, PESO_SEMIBOLD }, // 260..300% (#439)
   { NV_TOP10_NUM_CORPO, PESO_BOLD },   // numeral do Top 10 da Dinamica
   // Escala das ilhas (text.h). 600 e 800 claros sobre o vidro escuro vao para
   // Bold pela regra optica escrita acima; 400 fica Regular.
   { NV_FT_SHEET_BODY * 20 / 13, PESO_BOLD }, // TXT_ILHA_TITULO
   { 22, PESO_BOLD    },   // TXT_ILHA_SECAO
-  { 24, PESO_BOLD    },   // TXT_ILHA_NOME
+  { 24, PESO_SEMIBOLD }, // TXT_ILHA_NOME (600-700)
   { 24, PESO_REGULAR },   // TXT_ILHA_CORPO
-  { 19, PESO_BOLD    },   // TXT_ILHA_SEG
+  { 19, PESO_SEMIBOLD }, // TXT_ILHA_SEG (600)
   { 19, PESO_REGULAR },   // TXT_ILHA_SUB
   { 16, PESO_REGULAR },   // TXT_ILHA_NUM
   { 15, PESO_REGULAR },   // TXT_ILHA_HORA
   { 20, PESO_BOLD    },   // TXT_ILHA_INICIAL
-  { 22, PESO_BOLD    },   // TXT_ILHA_ITEM: nome numa linha de resultado (600)
+  { 22, PESO_SEMIBOLD }, // TXT_ILHA_ITEM: nome numa linha de resultado (600)
   { 19, PESO_REGULAR },   // TXT_ILHA_META: ano · duracao · tipo do melhor resultado
   { 17, PESO_REGULAR },   // TXT_ILHA_GENERO
   { 16, PESO_REGULAR },   // TXT_ILHA_APOIO: meta das linhas, dicas do rodape
   { 36, PESO_BOLD    },   // TXT_ILHA_PERGUNTA: a pergunta da confirmacao
   { 20, PESO_REGULAR },   // TXT_ILHA_TEXTO: o texto corrido da confirmacao
-  { NV_FT_BODY, PESO_BOLD },           // destaque na frase da ilha (TXT_ILHA_FORTE)
+  { NV_FT_BODY, PESO_SEMIBOLD },       // destaque na frase da ilha (TXT_ILHA_FORTE)
   // Ajustes no Glass UI (text.h). 600/800 claros sobre o miolo escuro: Bold.
   { 23, PESO_MEDIUM  },   // TXT_AJ_ITEM: categoria no indice (mockup 21/500)
   { 25, PESO_MEDIUM  },   // TXT_AJ_ROTULO: nome na linha (23/500)
   { 22, PESO_MEDIUM  },   // TXT_AJ_VALOR: valor na linha (20/500)
-  { 18, PESO_BOLD    },   // TXT_AJ_CHIP: "Ligado" / "Desligado" (17/600)
+  { 18, PESO_SEMIBOLD }, // TXT_AJ_CHIP: "Ligado" / "Desligado" (17/600)
   { 33, PESO_BOLD    },   // TXT_AJ_INSP: titulo do inspetor (32/700)
   { 15, PESO_BOLD    },   // TXT_AJ_KBD: tecla das dicas (14/700)
   { 18, PESO_REGULAR },   // TXT_AJ_ESTADO: meta e texto de apoio (17/400)
@@ -361,43 +319,43 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { 13, PESO_BOLD    },   // TXT_AJ_MINI12 (12/700)
   { 14, PESO_REGULAR },   // TXT_AJ_MINI13: eixos dos graficos (13/400)
   { 15, PESO_REGULAR },   // TXT_AJ_MINI14 (14/400)
-  { 17, PESO_BOLD    },   // TXT_AJ_16B: rotulo das miniaturas (16/600)
+  { 17, PESO_SEMIBOLD }, // TXT_AJ_16B: rotulo das miniaturas (16/600)
   { 20, PESO_REGULAR },   // TXT_AJ_SUB: subtitulo e ajuda (19/400)
-  { 20, PESO_BOLD    },   // TXT_AJ_SEG: segmentado e chip (19/600)
+  { 20, PESO_SEMIBOLD }, // TXT_AJ_SEG: segmentado e chip (19/600)
   { 19, PESO_REGULAR },   // TXT_AJ_18: estado curto da acao (18/400)
   { 23, PESO_BOLD    },   // TXT_AJ_SECAO: cabecalho de grupo (22/800)
   { 22, PESO_REGULAR },   // TXT_AJ_TEXTO: texto corrido dos modais (20/400)
-  { 25, PESO_BOLD    },   // TXT_AJ_NOME: botao e nome forte (24/600)
+  { 25, PESO_SEMIBOLD }, // TXT_AJ_NOME: botao e nome forte (24/600)
   // Escala do player no Glass UI (text.h, TXT_G*), na mesma ordem do enum.
   { 14, PESO_BOLD    },   // TXT_G14B
   { 16, PESO_BOLD    },   // TXT_G16B
   { 18, PESO_REGULAR },   // TXT_G18R
   { 18, PESO_MEDIUM  },   // TXT_G18M
   { 19, PESO_MEDIUM  },   // TXT_G19M
-  { 20, PESO_BOLD    },   // TXT_G20B
+  { 20, PESO_SEMIBOLD }, // TXT_G20B
   { 20, PESO_MEDIUM  },   // TXT_G20M
-  { 21, PESO_BOLD    },   // TXT_G21B
+  { 21, PESO_SEMIBOLD }, // TXT_G21B
   { 22, PESO_MEDIUM  },   // TXT_G22M
-  { 23, PESO_BOLD    },   // TXT_G23B
+  { 23, PESO_SEMIBOLD }, // TXT_G23B
   { 26, PESO_BOLD    },   // TXT_G26B
   { 28, PESO_BOLD    },   // TXT_G28B
-  { 30, PESO_BOLD    },   // TXT_G30B
+  { 30, PESO_SEMIBOLD }, // TXT_G30B
   { 30, PESO_MEDIUM  },   // TXT_G30M
   { 52, PESO_BOLD    },   // TXT_G52B
   // Registro do app (text.h, TXT_MONO* e TXT_LOG*), na mesma ordem do enum.
-  { 18, PESO_MONO_R  },   // TXT_MONO18
-  { 18, PESO_MONO_B  },   // TXT_MONO18B
-  { 16, PESO_MONO_R  },   // TXT_MONO16
-  { 15, PESO_MONO_R  },   // TXT_MONO15
-  { 14, PESO_MONO_R  },   // TXT_MONO14
-  { 13, PESO_MONO_R  },   // TXT_MONO13
-  { 19, PESO_MONO_R  },   // TXT_MONO19
+  { 18, PESO_REGULAR },   // TXT_MONO18: legado; agora SF Pro Display
+  { 18, PESO_SEMIBOLD }, // TXT_MONO18B
+  { 16, PESO_REGULAR },   // TXT_MONO16
+  { 15, PESO_REGULAR },   // TXT_MONO15
+  { 14, PESO_REGULAR },   // TXT_MONO14
+  { 13, PESO_REGULAR },   // TXT_MONO13
+  { 19, PESO_REGULAR },   // TXT_MONO19
   { 44, PESO_BOLD    },   // TXT_LOG_N44
-  { 35, PESO_BOLD    },   // TXT_LOG_T34 (34 no CSS; a InterDisplay e mais estreita)
+  { 35, PESO_BOLD    },   // TXT_LOG_T34 (34 no CSS; a fonte embarcada e mais estreita)
   { 88, PESO_BOLD    },   // TXT_LOG_COD
   { 19, PESO_BOLD    },   // TXT_LOG_19B
   { 18, PESO_BOLD    },   // TXT_LOG_18B
-  { 14, PESO_MONO_B  },   // TXT_MONO14B
+  { 14, PESO_MEDIUM  },   // TXT_MONO14B
   { 31, PESO_BOLD    },   // TXT_LOG_T31
   { 51, PESO_BOLD    },   // TXT_NOV_TITULO (mockup 50/700)
   { 28, PESO_REGULAR },   // TXT_G28R
@@ -426,8 +384,8 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { 22, PESO_REGULAR },   // TXT_ILHA_SUB_L (19 + 16 %)
   { 17, PESO_REGULAR },   // TXT_ILHA_HORA_L (15 + 13 %)
   { 124, PESO_BOLD   },   // TXT_W20_HERO (mockup 120/800)
-  { 24, PESO_BOLD    },   // TXT_W20_24B (24/600)
-  { 230, PESO_FINO   },   // TXT_DESC_HORA: numeral do relogio da tela de descanso
+  { 24, PESO_SEMIBOLD }, // TXT_W20_24B (24/600)
+  { 230, PESO_LIGHT   },  // TXT_DESC_HORA
   { 41, PESO_BOLD    },   // TXT_V3_NOME
   { 33, PESO_REGULAR },   // TXT_V3_VALOR
   { 29, PESO_BOLD    },   // TXT_V3_CHIP
@@ -457,6 +415,17 @@ static const struct { int corpo, peso; } ESTILOS[TXT_NFONTES] = {
   { 16, PESO_BOLD }, { 17, PESO_REGULAR }, { 16, PESO_REGULAR },
   { 24, PESO_MEDIUM },  // TXT_HERO_META_G
   { 27, PESO_MEDIUM },  // TXT_HERO_META_GG
+  { 25, PESO_BOLD    },  // TXT_G25B
+  { 25, PESO_MEDIUM  },  // TXT_G25M
+  { 29, PESO_MEDIUM  },   // TXT_G29M
+  { 34, PESO_BOLD    },   // TXT_G34B
+  { 26, PESO_REGULAR },   // TXT_G26R
+  { 64, PESO_BOLD    },   // TXT_G64B
+  { 23, PESO_MEDIUM  },   // TXT_G23M
+  { 28, PESO_MEDIUM  },   // TXT_G28M
+  { 53, PESO_BOLD    },   // TXT_G53B
+  { 58, PESO_BOLD    },   // TXT_G58B
+  { 62, PESO_BOLD    },   // TXT_G62B
 };
 
 // CORPO E PESO de um estilo, para teste e diagnostico (o desenho nao usa:
@@ -473,11 +442,12 @@ static float corpoAtual(int style) {
   return pisoCam[camada] ? ui_size_text(ESTILOS[style].corpo, escCam) : ESTILOS[style].corpo;
 }
 
-// RESERVA PARA O QUE A INTER NAO TEM.
+// RESERVA PARA O QUE A FONTE DA INTERFACE NAO TEM.
 //
-// A Inter cobre latim, e so. Um titulo japones da filmografia de um ator (a
-// tela nova de pessoa mostra varios) saia como fileira de quadradinhos — a
-// fonte nao tem o glifo e o SDL_ttf desenha .notdef sem reclamar. A TV traz
+// A cobertura da fonte da interface e parcial. Um titulo japones da filmografia
+// de um ator (a tela nova de pessoa mostra varios) pode sair como fileira de
+// quadradinhos — a fonte nao tem o glifo e o SDL_ttf desenha .notdef sem
+// reclamar. A TV traz
 // /usr/share/fonts/DroidSansFallback.ttf, que cobre CJK; abrimos ela SOB
 // DEMANDA, no mesmo corpo do estilo, e so para as linhas que precisam.
 //
@@ -515,23 +485,26 @@ static char caminhoReserva[ESC_N][RES_CAND][512];
 // variacao. Nao pertence a escrita nenhuma e por isso nao pode decidir com que
 // fonte a LINHA INTEIRA e desenhada.
 //
-// POR QUE ISTO EXISTE, com a cobertura da Inter MEDIDA e nao suposta.
+// POR QUE ISTO EXISTE, com a cobertura da fonte da interface MEDIDA e nao
+// suposta.
 //
 // fonteDe manda a linha toda para a fonte de reserva quando o primeiro
-// caractere fora do ASCII nao existe na Inter. A regra e certa para escrita
+// caractere fora do ASCII nao existe na fonte principal. A regra e certa para
+// escrita
 // ("Deadpool & ウルヴァリン" sai legivel na DroidSansFallback) e ERRADA para
 // simbolo. Os nomes de fonte que os addons devolvem sao cheios de decoracao, e
-// um simbolo que a Inter nao tem bastava para a lista de fontes INTEIRA trocar
+// um simbolo que a fonte principal nao tem bastava para a lista de fontes
+// INTEIRA trocar
 // para a DroidSansFallback, que e uma fonte CJK: o latim dela e mais pesado e
 // com outro hinting, o que na tela le exatamente como o issue #7 — "todo o
 // texto aparece em negrito, a informacao fica pixelada". Era tambem trabalho a
 // mais (abrir um segundo arquivo de fonte por estilo e rasterizar com uma fonte
 // muito maior) na tela que o mesmo relato descreve como lenta.
 //
-// CONFERIDO nos tres pesos da InterDisplay embarcada, por TTF_GlyphIsProvided:
+// CONFERIDO nos quatro pesos da SF Pro Display embarcada, por TTF_GlyphIsProvided:
 //   TEM      ← ↑ → ↓  •  …  –  —  " '  ★  ▶  ✓  ·
 //   NAO TEM  ⚡  ⚙  ⭐
-// Ou seja: quem derrubava a linha eram os que a Inter nao tem — e "⚡" e o mais
+// Ou seja: quem derrubava a linha eram os que a SF Pro nao tem — e "⚡" e o mais
 // comum nos nomes do Torrentio e do AIOStreams. As setas e o "▶" que a PROPRIA
 // interface usa nos seus rotulos sempre passaram, e continuam passando: esta
 // funcao decide por glifo disponivel, nao por faixa de codepoint.
@@ -566,11 +539,11 @@ static Uint32 decodifica(const unsigned char *p, int *n) {
 // retangulo do .notdef (que e o que acontecia com os emoji, ja hoje), ou trocar
 // a fonte da linha inteira (que e o que acontecia com os simbolos do BMP).
 // Tirar e a terceira: "⚡ 1080p · 4.2 GB" continua sendo "1080p · 4.2 GB", na
-// Inter, sem quadradinho.
+// fonte principal, sem quadradinho.
 //
 // O que a fonte TEM fica: en-dash, reticencias, aspas curvas e o proprio "·"
-// estao na Inter e passam intactos — a decisao e por glifo disponivel, nao por
-// faixa. Emoji fora do BMP saem sempre: TTF_GlyphIsProvided recebe Uint16 e nao
+// estao na fonte principal e passam intactos — a decisao e por glifo disponivel,
+// nao por faixa. Emoji fora do BMP saem sempre: TTF_GlyphIsProvided recebe Uint16 e nao
 // alcanca esses codepoints, e nenhuma das fontes deste app os tem.
 //
 // CUSTO: um passe por linha, e ele so acontece quando a linha tem byte fora do
@@ -668,6 +641,10 @@ static Escrita variacaoCjk(void) {
   return lg == IDIOMA_ZHCN ? ESC_CJK_SC : lg == IDIOMA_ZHTW ? ESC_CJK_TC : ESC_CJK;
 }
 
+static void fonteHintingNatural(TTF_Font *fonte) {
+  if (fonte) TTF_SetFontHinting(fonte, TTF_HINTING_LIGHT);
+}
+
 // A fonte de reserva de `e` que melhor desenha `s`, na lista da escrita: a
 // primeira que desenha tudo, ou a que deixa menos de fora. NULL se nenhuma abriu.
 static TTF_Font *reservaDe(Escrita e, TxtEstilo estilo, const char *s) {
@@ -679,6 +656,7 @@ static TTF_Font *reservaDe(Escrita e, TxtEstilo estilo, const char *s) {
     if (!f && !reservaFalhou[e][c][estilo]) {
       f = reservas[e][c][estilo] = TTF_OpenFont(caminhoReserva[e][c],
                                                 (int)(corpoAtual(estilo) * ESC_T + 0.5f));
+      fonteHintingNatural(f);
       if (!f) reservaFalhou[e][c][estilo] = 1;
     }
     if (!f) continue;
@@ -726,35 +704,30 @@ static void fdEsquecer(void) { memset(fdMem, 0, sizeof fdMem); memset(lgMem, 0, 
 // da conta — que e o caso da esmagadora maioria das linhas.
 //
 // A LINHA INTEIRA muda de fonte quando falta QUALQUER caractere (e nao so o
-// primeiro fora do ASCII, como era): "OK · 再生" comeca por um "·", que a Inter
-// tem, e o teste do primeiro caractere a deixava desenhar o resto em
+// primeiro fora do ASCII, como era): "OK · 再生" comeca por um "·", que a fonte
+// principal tem, e o teste do primeiro caractere a deixava desenhar o resto em
 // quadradinhos. Ordem da troca:
-//   1. a INTER embarcada, se a familia escolhida nao e a Inter e ela desenha
-//      tudo. Cobre latim estendido, vietnamita (pilhas de diacriticos), grego e
+//   1. a SF Pro Display embarcada, se a familia escolhida nao a cobre e ela
+//      desenha tudo. Cobre latim estendido, vietnamita (pilhas de diacriticos), grego e
 //      cirilico nos tres pesos (conferido por tools/idiomas.py) e e a unica
 //      fonte que existe em TODA plataforma — inclusive o WASM da Samsung, que nao
 //      tem fonte de sistema nenhuma. Antes disso Montserrat/Roboto sem grego ou
 //      Atkinson sem vietnamita/cirilico iam para a reserva do sistema, que no
 //      WASM nao existe.
-//   2. a lista de reserva da ESCRITA do primeiro caractere que a Inter tambem nao
-//      tem (japones/chines/hangul, arabe, o resto), fontes de sistema da TV e por
-//      ultimo a CJK embarcada (DroidSansFallback-Subset.ttf).
+//   2. a lista de reserva da ESCRITA do primeiro caractere que a SF Pro tambem
+//      nao tem (japones/chines/hangul, arabe, o resto), fontes de sistema da TV
+//      e por ultimo a CJK embarcada (NuvioCjkGlyphFallback-Subset.ttf).
 static TTF_Font *fonteDeLento(TxtFamilia familia, TxtEstilo estilo, const char *s,
                               TTF_Font *principal);
 // Subtitle slots need only one size each. The interface uses several styles
 // in the same frame, so keep its faces per style and scale, opened lazily.
 // FreeType reads the private file lazily; no extra font-byte copies are kept.
 static struct { TTF_Font *face; int corpo; } importadas[TXT_NCAM][2];
-static struct { TTF_Font *face; int corpo; } interfaceImportada[TXT_NCAM][TXT_NFONTES];
 static unsigned importadasRevisao;
 static int familiaImportada(TxtFamilia f) {
-  return f == TXT_FAMILIA_IMPORTADA1 || f == TXT_FAMILIA_IMPORTADA2 || f == TXT_FAMILIA_IMPORTADA_UI;
+  return f == TXT_FAMILIA_IMPORTADA1 || f == TXT_FAMILIA_IMPORTADA2;
 }
 static void importadasFechar(int k) {
-  for (int i = 0; i < TXT_NFONTES; i++) {
-    if (interfaceImportada[k][i].face) TTF_CloseFont(interfaceImportada[k][i].face);
-    memset(&interfaceImportada[k][i], 0, sizeof interfaceImportada[k][i]);
-  }
   for (int slot = 0; slot < 2; slot++) {
     if (importadas[k][slot].face) TTF_CloseFont(importadas[k][slot].face);
     memset(&importadas[k][slot], 0, sizeof importadas[k][slot]);
@@ -769,30 +742,15 @@ static void importadasAtualizar(void) {
   limparCacheTexto(); fdEsquecer();
 }
 static TTF_Font *importadaDe(TxtFamilia familia, TxtEstilo estilo) {
-  int ui = familia == TXT_FAMILIA_IMPORTADA_UI;
-  int slot = ui ? LEGFONTE_INTERFACE : familia == TXT_FAMILIA_IMPORTADA2;
+  int slot = familia == TXT_FAMILIA_IMPORTADA2;
   int corpo = (int)(corpoAtual(estilo) * ESC_T + 0.5f);
   importadasAtualizar();
-  if (ui) {
-    // Keep the diagnostic log's fixed-width columns aligned.
-    if (ESTILOS[estilo].peso == PESO_MONO_R || ESTILOS[estilo].peso == PESO_MONO_B) return NULL;
-    if (corpo != interfaceImportada[camada][estilo].corpo) {
-      const char *caminho = legfontes_caminho(slot);
-      if (!caminho) return NULL;
-      if (interfaceImportada[camada][estilo].face) TTF_CloseFont(interfaceImportada[camada][estilo].face);
-      TTF_Font *f = TTF_OpenFont(caminho, corpo);
-      if (f && ESTILOS[estilo].peso == PESO_BOLD) TTF_SetFontStyle(f, TTF_STYLE_BOLD);
-      interfaceImportada[camada][estilo].face = f;
-      interfaceImportada[camada][estilo].corpo = corpo;
-      arabeBoldFechar(); fdEsquecer();
-    }
-    return interfaceImportada[camada][estilo].face;
-  }
   const char *caminho = legfontes_caminho(slot);
   if (!caminho) return NULL;
   if (corpo != importadas[camada][slot].corpo) {
     if (importadas[camada][slot].face) TTF_CloseFont(importadas[camada][slot].face);
     importadas[camada][slot].face = TTF_OpenFont(caminho, corpo);
+    fonteHintingNatural(importadas[camada][slot].face);
     importadas[camada][slot].corpo = corpo;
     arabeBoldFechar(); fdEsquecer();
   }
@@ -800,6 +758,7 @@ static TTF_Font *importadaDe(TxtFamilia familia, TxtEstilo estilo) {
 }
 static TTF_Font *fonteDe(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   TTF_Font *principal = NULL, *r;
+  familia = TXT_FAMILIA_INTER;
   if (familiaImportada(familia)) {
     principal = importadaDe(familia, estilo);
     if (principal) return fonteDeLento(familia, estilo, s, principal);
@@ -998,20 +957,28 @@ int txt_bidi_legenda(TxtFamilia familia, TxtEstilo estilo, const char *in, char 
   return 0;
 }
 
-// Qual fonte desenharia a linha, em texto: "principal", "inter" (a Inter
-// embarcada no lugar da familia escolhida) ou "reserva:<escrita>:<arquivo>". NULL
-// se nenhuma fonte carregou. Existe para o teste e para o diagnostico: o
-// resultado de fonteDe so aparece na tela, e um quadradinho de .notdef nao se
-// mede.
+static TTF_Font *fonteLegendaDe(TxtEstilo estilo, const char *s,
+                                TxtFamilia familia);
+
+// Qual fonte desenharia a linha, em texto: "principal", "sfpro", "sfpro-semibold"
+// ou "reserva:<escrita>:<arquivo>".
+// SF Pro substitui a familia escolhida quando necessario. NULL se nenhuma fonte
+// carregou. Existe para teste e diagnostico: o resultado da fonte aparece na
+// tela, e um quadradinho de .notdef nao se mede.
 const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s) {
   static char buf[640];
   static const char *NOME[ESC_N] = { "CJK", "CJK-sc", "CJK-tc", "arabe", "tailandes", "resto" };
   camadaAtualizar();
-  TTF_Font *f = (s && estilo >= 0 && estilo < TXT_NFONTES) ? fonteDe(familia, estilo, s) : NULL;
+  TTF_Font *f = (s && estilo >= 0 && estilo < TXT_NFONTES)
+    ? (estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300
+       ? fonteLegendaDe(estilo, s, familia) : fonteDe(familia, estilo, s))
+    : NULL;
   if (!f) return NULL;
+  if (estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300 &&
+      f == fontesLegendaSemibold[estilo - TXT_LEG_50]) return "sfpro-semibold";
   for (int fam = 0; fam < TXT_FAMILIA_N; fam++)
     if (fontes[fam][estilo] == f)
-      return fam == (int)familia || familia < 0 || familia >= TXT_FAMILIA_N ? "principal" : "inter";
+      return fam == (int)familia || familia < 0 || familia >= TXT_FAMILIA_N ? "principal" : "sfpro";
   for (int e = 0; e < ESC_N; e++)
     for (int c = 0; c < RES_CAND; c++)
       if (reservas[e][c][estilo] == f) {
@@ -1023,41 +990,39 @@ const char *txt_fonte_da_linha(TxtFamilia familia, TxtEstilo estilo, const char 
 
 static TTF_Font *fonteLegendaDe(TxtEstilo estilo, const char *s,
                                 TxtFamilia familia) {
-  if (familia == TXT_FAMILIA_LG && estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300) {
-    int i = estilo - TXT_LEG_50;
-    if (!fontesLegendaLG[i] && !tentouLegendaLG[i]) {
-      tentouLegendaLG[i] = 1;
-#ifdef NV_ANDROID
-      fontesLegendaLG[i] = TTF_OpenFont("/system/fonts/Roboto-Regular.ttf",
-#else
-      fontesLegendaLG[i] = TTF_OpenFont("/usr/share/fonts/LG_Display-Regular.ttf",
-#endif
-          (int)(corpoAtual(estilo) * ESC_T + 0.5f));
-      if (!fontesLegendaLG[i] && !avisoFallback[TXT_FAMILIA_LG]) {
-        printf("fonte de legenda LG Display indisponivel; usando fallback\n");
-        avisoFallback[TXT_FAMILIA_LG] = 1;
-      }
+  int i;
+  TTF_Font *fonte;
+  familia = TXT_FAMILIA_INTER;
+  if (estilo < TXT_LEG_50 || estilo > TXT_LEG_300) return fonteDe(familia, estilo, s);
+  i = estilo - TXT_LEG_50;
+  if (!fontesLegendaSemibold[i] && !tentouLegendaSemibold[i]) {
+    SDL_RWops *rw = NULL;
+    tentouLegendaSemibold[i] = 1;
+    if (!tentouCarregarLegendaSemibold) {
+      tentouCarregarLegendaSemibold = 1;
+      bytesLegendaSemibold = lerTudo(caminhoLegendaSemibold, &tamLegendaSemibold);
     }
-    // #369: a LG Display/Roboto da legenda nao tem tailandes (nem arabe nem CJK);
-    // linha com glifo que ela nao desenha segue para a reserva por escrita.
-    if (fontesLegendaLG[i] && !faltantes(fontesLegendaLG[i], s, NULL)) return fontesLegendaLG[i];
+    if (bytesLegendaSemibold)
+      rw = SDL_RWFromConstMem(bytesLegendaSemibold, (int)tamLegendaSemibold);
+    fontesLegendaSemibold[i] = rw
+      ? TTF_OpenFontRW(rw, 0, (int)(corpoAtual(estilo) * ESC_T + 0.5f))
+      : NULL;
+    fonteHintingNatural(fontesLegendaSemibold[i]);
+    if (fontesLegendaSemibold[i]) rwLegendaSemiboldCam[camada][i] = rw;
+    else if (rw) SDL_FreeRW(rw);
+    if (!fontesLegendaSemibold[i] && !avisoFallback[TXT_FAMILIA_INTER]) {
+      printf("fonte SF Pro Display Semibold indisponivel: %s; usando fallback\n",
+             caminhoLegendaSemibold);
+      avisoFallback[TXT_FAMILIA_INTER] = 1;
+    }
   }
-  return fonteDe(familia, estilo, s);
+  // Subtitles use the supplied Semibold face; altDe supplies missing glyphs.
+  fonte = fontesLegendaSemibold[i];
+  return fonte ? fonte : fonteDe(familia, estilo, s);
 }
 
-// NEGRITO DA LEGENDA COM A FACE BOLD DE VERDADE. A folha de legenda liga o
-// negrito por TTF_STYLE_BOLD sobre a face Regular. Nem o SDL_ttf da C9
-// (2.0.14, /usr/lib: nenhum FT_*Embolden entre os simbolos que ele carrega)
-// nem o 2.24 do Mac emboldam o contorno: o negrito sintetico sai do BITMAP ja
-// rasterizado, o glifo engorda SO na horizontal e a rampa de antialias some
-// (tests/legenda_negrito_shot.c). Medido em
-// Montserrat 36 px ("Nao depois do que aconteceu no vale."): 789 px de largura
-// contra 718 da Montserrat-Bold (+9,9%, a "legenda esticada"), rampa de borda
-// de 1,20 px contra 1,55 e 26% de pixels de borda intermediarios contra 35%
-// (a "legenda pixelada"). Onde a familia traz o arquivo Bold, a linha em
-// negrito usa ESSA face, aberta sob demanda sobre os bytes ja lidos e no mesmo
-// corpo. LG Display, Droid e as reservas (CJK, arabe) nao tem o arquivo e
-// seguem no sintetico.
+// Subtitle emphasis uses the bundled Bold face; the face is cached per size
+// and layer so no synthetic weight is needed.
 static TTF_Font  *fontesNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
 static SDL_RWops *rwNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
 static unsigned char tentouNegCam[TXT_NCAM][TXT_FAMILIA_N][TXT_LEG_N];
@@ -1089,8 +1054,8 @@ static TTF_Font *fonteNegritoReal(TxtFamilia familia, TxtEstilo estilo, TTF_Font
   int i = estilo - TXT_LEG_50;
   if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N ||
       familia == TXT_FAMILIA_LG || familia == TXT_FAMILIA_DROID) return NULL;
-  if (estilo < TXT_LEG_50 || estilo > TXT_LEG_300 || ESTILOS[estilo].peso == PESO_BOLD) return NULL;
-  if (!fonte || fonte != fontes[familia][estilo]) return NULL;
+  if (estilo < TXT_LEG_50 || estilo > TXT_LEG_300) return NULL;
+  if (!fonte || fonte != fontesLegendaSemibold[i]) return NULL;
   if (!bytesPeso[familia][PESO_BOLD] ||
       bytesPeso[familia][PESO_BOLD] == bytesPeso[familia][PESO_REGULAR]) return NULL;
   if (!fontesNegCam[camada][familia][i] && !tentouNegCam[camada][familia][i]) {
@@ -1099,11 +1064,13 @@ static TTF_Font *fonteNegritoReal(TxtFamilia familia, TxtEstilo estilo, TTF_Font
     if (rw) {
       int corpo = (int)(corpoAtual(estilo) * ESC_T + 0.5f);
       TTF_Font *bold = TTF_OpenFontRW(rw, 0, corpo);
+      fonteHintingNatural(bold);
       int ajustado = bold ? corpoNegrito(fonte, bold, corpo, 0) : corpo;
       if (bold && ajustado != corpo && ajustado >= 4) {
         TTF_CloseFont(bold);
         SDL_RWseek(rw, 0, RW_SEEK_SET);
         bold = TTF_OpenFontRW(rw, 0, ajustado);
+        fonteHintingNatural(bold);
       }
       fontesNegCam[camada][familia][i] = bold;
       if (fontesNegCam[camada][familia][i]) {
@@ -1119,26 +1086,19 @@ static TTF_Font *fonteNegritoReal(TxtFamilia familia, TxtEstilo estilo, TTF_Font
   return fontesNegCam[camada][familia][i];
 }
 
-// A fonte e o estilo TTF de uma linha com enfase: troca a Regular pela Bold
-// real quando ha, e tira dela o bit de negrito (a face ja e negrita).
+// Subtitle emphasis selects the real SF Pro Bold face; synthetic bold/italic
+// effects are intentionally not used.
 static TTF_Font *fonteComEnfase(TxtFamilia familia, TxtEstilo estilo, TTF_Font *fonte,
                                 int enfase, int *estiloTtf) {
-  int novo = TTF_GetFontStyle(fonte);
   if (enfase & TXT_ENF_NEGRITO) {
     TTF_Font *real = fonteNegritoReal(familia, estilo, fonte);
-    if (real) { fonte = real; novo = TTF_GetFontStyle(fonte); }
-    else novo |= TTF_STYLE_BOLD;
+    if (real) fonte = real;
   }
-  if (enfase & TXT_ENF_ITALICO) novo |= TTF_STYLE_ITALIC;
-  *estiloTtf = novo;
+  *estiloTtf = TTF_GetFontStyle(fonte);
   return fonte;
 }
 
-// Os bits TTF de uma enfase, para as fontes de corrida (ver renderCorridas).
-static int enfaseTtf(int enfase) {
-  return ((enfase & TXT_ENF_NEGRITO) ? TTF_STYLE_BOLD : 0) |
-         ((enfase & TXT_ENF_ITALICO) ? TTF_STYLE_ITALIC : 0);
-}
+static int enfaseTtf(int enfase) { (void)enfase; return 0; }
 
 static void liberarFamilia(TxtFamilia familia) {
   fdEsquecer();
@@ -1150,7 +1110,7 @@ static void liberarFamilia(TxtFamilia familia) {
       if (rwFonteCam[c][familia][i]) SDL_FreeRW(rwFonteCam[c][familia][i]);
       rwFonteCam[c][familia][i] = NULL;
     }
-  for (int p = 0; p < 3; p++) {
+  for (int p = 0; p < 5; p++) {
     if (donoPeso[familia][p]) free(bytesPeso[familia][p]);
     bytesPeso[familia][p] = NULL;
     tamPeso[familia][p] = 0;
@@ -1159,7 +1119,7 @@ static void liberarFamilia(TxtFamilia familia) {
   familiaCarregada[familia] = 0;
 }
 
-// Cada família lê só seus três arquivos, e só quando uma linha passa a usar
+// Cada família lê só seus arquivos, e só quando uma linha passa a usar
 // aquela família. As dezenas de TTF_Font por tamanho são abertas sobre os
 // mesmos buffers em memória; a TV não relê cada arquivo para cada estilo.
 static int carregarFamilia(TxtFamilia familia) {
@@ -1167,7 +1127,7 @@ static int carregarFamilia(TxtFamilia familia) {
   if (familiaCarregada[familia]) return 1;
   if (familiaTentada[familia]) return 0;
   familiaTentada[familia] = 1;
-  for (int p = 0; p < 3; p++) {
+  for (int p = 0; p < 5; p++) {
     int j;
     for (j = 0; j < p; j++)
       if (!strcmp(caminhoPeso[familia][p], caminhoPeso[familia][j])) break;
@@ -1191,20 +1151,13 @@ static int carregarFamilia(TxtFamilia familia) {
     const unsigned char *buf;
     size_t tam;
     SDL_RWops *rw;
-    if (peso >= PESO_MONO_R) {
-      int m = peso - PESO_MONO_R;
-      if (!monoTentada[m]) {
-        monoTentada[m] = 1;
-        bytesMono[m] = lerTudo(caminhoMono[m], &tamMono[m]);
-        if (!bytesMono[m]) printf("fonte mono indisponivel: %s\n", caminhoMono[m]);
-      }
-      if (bytesMono[m]) { buf = bytesMono[m]; tam = tamMono[m]; }
-      else { peso = m == 1 ? PESO_BOLD : PESO_REGULAR; buf = bytesPeso[familia][peso]; tam = tamPeso[familia][peso]; }
-    } else { buf = bytesPeso[familia][peso]; tam = tamPeso[familia][peso]; }
+    buf = bytesPeso[familia][peso];
+    tam = tamPeso[familia][peso];
     rw = SDL_RWFromConstMem(buf, (int)tam);
     fontes[familia][i] = rw
       ? TTF_OpenFontRW(rw, 0, (int)(corpoAtual(i) * ESC_T + 0.5f))
       : NULL;
+    fonteHintingNatural(fontes[familia][i]);
     rwFonte[familia][i] = rw;
     if (!fontes[familia][i]) {
       if (rw) SDL_FreeRW(rw);
@@ -1215,12 +1168,9 @@ static int carregarFamilia(TxtFamilia familia) {
       return 0;
     }
     // As fontes de sistema legadas não trazem faces de todos os pesos.
-    if ((familia == TXT_FAMILIA_LG || familia == TXT_FAMILIA_DROID) &&
-        peso == PESO_BOLD)
-      TTF_SetFontStyle(fontes[familia][i], TTF_STYLE_BOLD);
   }
   familiaCarregada[familia] = 1;
-  printf("fonte: %s (%d estilos, 3 arquivos)\n", TXT_FAMILIAS_PT[familia], TXT_NFONTES);
+  printf("fonte: %s (%d estilos, 5 pesos)\n", TXT_FAMILIAS_PT[familia], TXT_NFONTES);
   return 1;
 }
 
@@ -1233,21 +1183,15 @@ static void abrirEstiloCamada(TxtFamilia familia, int i) {
   const unsigned char *buf;
   size_t tam;
   SDL_RWops *rw;
-  // A mono do registro: os mesmos bytes que carregarFamilia leu (ou, sem o
-  // arquivo, o Regular/Bold da familia, como la).
-  if (peso >= PESO_MONO_R) {
-    int m = peso - PESO_MONO_R;
-    if (bytesMono[m]) { buf = bytesMono[m]; tam = tamMono[m]; }
-    else { peso = m == 1 ? PESO_BOLD : PESO_REGULAR; buf = bytesPeso[familia][peso]; tam = tamPeso[familia][peso]; }
-  } else { buf = bytesPeso[familia][peso]; tam = tamPeso[familia][peso]; }
+  buf = bytesPeso[familia][peso];
+  tam = tamPeso[familia][peso];
   if (!buf) return;
   rw = SDL_RWFromConstMem(buf, (int)tam);
   if (!rw) return;
   fontes[familia][i] = TTF_OpenFontRW(rw, 0, (int)(corpoAtual(i) * ESC_T + 0.5f));
   if (!fontes[familia][i]) { SDL_FreeRW(rw); return; }
+  fonteHintingNatural(fontes[familia][i]);
   rwFonte[familia][i] = rw;
-  if ((familia == TXT_FAMILIA_LG || familia == TXT_FAMILIA_DROID) && peso == PESO_BOLD)
-    TTF_SetFontStyle(fontes[familia][i], TTF_STYLE_BOLD);
 }
 
 // Fecha tudo o que a camada ampliada abriu e esquece as linhas dela: o fator
@@ -1266,10 +1210,12 @@ static void fecharCamadaAmpliada(int k) {
     }
   for (int f = 0; f < TXT_FAMILIA_N; f++) fecharNegrito(k, f);
   for (int i = 0; i < TXT_LEG_N; i++) {
-    if (fontesLegendaLGCam[k][i]) TTF_CloseFont(fontesLegendaLGCam[k][i]);
-    fontesLegendaLGCam[k][i] = NULL;
+    if (fontesLegendaSemiboldCam[k][i]) TTF_CloseFont(fontesLegendaSemiboldCam[k][i]);
+    fontesLegendaSemiboldCam[k][i] = NULL;
+    if (rwLegendaSemiboldCam[k][i]) SDL_FreeRW(rwLegendaSemiboldCam[k][i]);
+    rwLegendaSemiboldCam[k][i] = NULL;
   }
-  memset(tentouLegendaLGCam[k], 0, sizeof tentouLegendaLGCam[k]);
+  memset(tentouLegendaSemiboldCam[k], 0, sizeof tentouLegendaSemiboldCam[k]);
   for (int e = 0; e < ESC_N; e++)
     for (int c = 0; c < RES_CAND; c++)
       for (int i = 0; i < TXT_NFONTES; i++)
@@ -1323,62 +1269,36 @@ int txt_iniciar(const char *dirRecursos, float escala) {
     if (bp) { snprintf(base, sizeof base, "%s", bp); SDL_free(bp); }
   }
 
-  snprintf(caminhoPeso[TXT_FAMILIA_INTER][0], 512, "%sfonts/InterDisplay-Regular.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_INTER][1], 512, "%sfonts/InterDisplay-Medium.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_INTER][2], 512, "%sfonts/InterDisplay-Bold.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_MONTSERRAT][0], 512, "%sfonts/Montserrat-Regular.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_MONTSERRAT][1], 512, "%sfonts/Montserrat-Medium.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_MONTSERRAT][2], 512, "%sfonts/Montserrat-Bold.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ROBOTO][0], 512, "%sfonts/Roboto-Regular.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ROBOTO][1], 512, "%sfonts/Roboto-Medium.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ROBOTO][2], 512, "%sfonts/Roboto-Bold.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ATKINSON][0], 512, "%sfonts/AtkinsonHyperlegibleNext-Regular.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ATKINSON][1], 512, "%sfonts/AtkinsonHyperlegibleNext-Medium.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_ATKINSON][2], 512, "%sfonts/AtkinsonHyperlegibleNext-Bold.ttf", base);
-  // JetBrains Sans (a do Nuvio Desktop) nao tem Medium: o peso do meio e o SemiBold.
-  snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][0], 512, "%sfonts/JetBrainsSans-Regular.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][1], 512, "%sfonts/JetBrainsSans-SemiBold.ttf", base);
-  snprintf(caminhoPeso[TXT_FAMILIA_JETBRAINS][2], 512, "%sfonts/JetBrainsSans-Bold.ttf", base);
-  snprintf(caminhoMono[0], 512, "%sfonts/JetBrainsMonoNL-Regular.ttf", base);
-  snprintf(caminhoMono[1], 512, "%sfonts/JetBrainsMonoNL-SemiBold.ttf", base);
-  snprintf(caminhoMono[2], 512, "%sfonts/Montserrat-ExtraLight-Relogio.ttf", base);
-#ifdef NV_ANDROID
-  // Android: nao ha LG_Display nem /usr/share/fonts. A "LG" vira Roboto do
-  // sistema e a "Droid" a DroidSans (so nas versoes antigas) ou Roboto.
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][0], 512, "%s", "/system/fonts/Roboto-Light.ttf");
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][1], 512, "%s", "/system/fonts/Roboto-Regular.ttf");
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][2], 512, "%s", "/system/fonts/Roboto-Regular.ttf");
-  for (int p = 0; p < 3; p++)
-    snprintf(caminhoPeso[TXT_FAMILIA_DROID][p], 512, "%s",
-             access("/system/fonts/DroidSans.ttf", R_OK) == 0 ? "/system/fonts/DroidSans.ttf"
-                                                              : "/system/fonts/Roboto-Regular.ttf");
-#else
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][0], 512, "%s", "/usr/share/fonts/LG_Display-Light.ttf");
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][1], 512, "%s", "/usr/share/fonts/LG_Display-Regular.ttf");
-  snprintf(caminhoPeso[TXT_FAMILIA_LG][2], 512, "%s", "/usr/share/fonts/LG_Display-Regular.ttf");
-  for (int p = 0; p < 3; p++)
-    snprintf(caminhoPeso[TXT_FAMILIA_DROID][p], 512, "%s", "/usr/share/fonts/DroidSans.ttf");
-#endif
-
+  snprintf(caminhoPeso[TXT_FAMILIA_INTER][0], 512, "%sfonts/SFProDisplay-Light.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_INTER][1], 512, "%sfonts/SFProDisplay-Regular.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_INTER][2], 512, "%sfonts/SFProDisplay-Medium.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_INTER][3], 512, "%sfonts/SFProDisplay-Semibold.ttf", base);
+  snprintf(caminhoPeso[TXT_FAMILIA_INTER][4], 512, "%sfonts/SFProDisplay-Bold.ttf", base);
+  snprintf(caminhoLegendaSemibold, sizeof caminhoLegendaSemibold,
+           "%sfonts/SFProDisplay-Semibold.ttf", base);
+  for (int familia = TXT_FAMILIA_LG; familia <= TXT_FAMILIA_JETBRAINS; familia++)
+    for (int peso = 0; peso < 5; peso++)
+      snprintf(caminhoPeso[familia][peso], 512, "%s",
+               caminhoPeso[TXT_FAMILIA_INTER][peso]);
   // Fallback fonts, in preference order per script. Arabic and Thai prefer
   // bundled UI sans faces; CJK prefers TV system fonts before its subset.
   // Largura RES_CAND: as listas abaixo tem no maximo 7 caminhos, e o laco para
   // no NULL. Com um vetor menor que a lista o terminador era descartado em
   // silencio e a busca seguia lendo a linha de baixo.
   char cjkEmbarcada[600];
-  snprintf(cjkEmbarcada, sizeof cjkEmbarcada, "%sfonts/DroidSansFallback-Subset.ttf", base);
+  snprintf(cjkEmbarcada, sizeof cjkEmbarcada, "%sfonts/NuvioCjkGlyphFallback-Subset.ttf", base);
   // Arabe: a Samsung nao traz fonte arabe (#253, #258). O recorte tem as formas
   // de apresentacao que o bidi.c produz (tools/fonte-arabe.py).
   char arabeEmbarcada[600], naskhEmbarcada[600];
-  snprintf(arabeEmbarcada, sizeof arabeEmbarcada, "%sfonts/NotoSansArabic-Regular-Subset.ttf", base);
-  snprintf(naskhEmbarcada, sizeof naskhEmbarcada, "%sfonts/NotoNaskhArabic-Subset.ttf", base);
+  snprintf(arabeEmbarcada, sizeof arabeEmbarcada, "%sfonts/NuvioArabicSansFallback-Regular-Subset.ttf", base);
+  snprintf(naskhEmbarcada, sizeof naskhEmbarcada, "%sfonts/NuvioNaskhFallback-Subset.ttf", base);
   // Tailandes (#369): nenhuma outra fonte embarcada tem os glifos U+0E01-0E5B, e
-  // o DroidSansFallback-Subset e a Roboto/Inter tambem nao. Noto Sans Thai v2.002
+  // a fonte CJK e SF Pro tambem nao. Noto Sans Thai v2.002
   // Regular (OFL), inteira, 21 KB.
   char tailandesEmbarcada[600];
-  snprintf(tailandesEmbarcada, sizeof tailandesEmbarcada, "%sfonts/NotoSansThai-Regular.ttf", base);
-  snprintf(arabeBoldCaminho, sizeof arabeBoldCaminho, "%sfonts/NotoSansArabic-Bold-Subset.ttf", base);
-  snprintf(naskhBoldCaminho, sizeof naskhBoldCaminho, "%sfonts/NotoNaskhArabic-Bold.ttf", base);
+  snprintf(tailandesEmbarcada, sizeof tailandesEmbarcada, "%sfonts/NuvioThaiFallback-Regular.ttf", base);
+  snprintf(arabeBoldCaminho, sizeof arabeBoldCaminho, "%sfonts/NuvioArabicSansFallback-Bold-Subset.ttf", base);
+  snprintf(naskhBoldCaminho, sizeof naskhBoldCaminho, "%sfonts/NuvioArabicGlyphFallback-Bold.ttf", base);
   { const char *cand[ESC_N][RES_CAND + 1] = {
       /* ESC_CJK (japones)  */ { "/usr/share/fonts/LG_Display_JP.ttf",
                                  "/usr/share/fonts/DroidSansFallback.ttf",
@@ -1468,38 +1388,43 @@ void txt_encerrar(void) {
   // FreeType ainda referencia o stream, e o stream, os bytes.
   for (int f = 0; f < TXT_FAMILIA_N; f++) liberarFamilia((TxtFamilia)f);
   for (int i = 0; i < TXT_LEG_N; i++) {
-    if (fontesLegendaLG[i]) TTF_CloseFont(fontesLegendaLG[i]);
-    fontesLegendaLG[i] = NULL;
+    if (fontesLegendaSemiboldCam[0][i]) TTF_CloseFont(fontesLegendaSemiboldCam[0][i]);
+    fontesLegendaSemiboldCam[0][i] = NULL;
+    if (rwLegendaSemiboldCam[0][i]) SDL_FreeRW(rwLegendaSemiboldCam[0][i]);
+    rwLegendaSemiboldCam[0][i] = NULL;
   }
-  memset(tentouLegendaLG, 0, sizeof tentouLegendaLG);
+  memset(tentouLegendaSemiboldCam[0], 0, sizeof tentouLegendaSemiboldCam[0]);
   for (int i = 0; i < TXT_NFONTES; i++)
     for (int e = 0; e < ESC_N; e++)
       for (int c = 0; c < RES_CAND; c++)
         if (reservas[e][c][i]) { TTF_CloseFont(reservas[e][c][i]); reservas[e][c][i] = NULL; }
   memset(reservaFalhou, 0, sizeof reservaFalhou);
   for (int k = 1; k < TXT_NCAM; k++) fecharCamadaAmpliada(k);
+  free(bytesLegendaSemibold);
+  bytesLegendaSemibold = NULL;
+  tamLegendaSemibold = 0;
+  tentouCarregarLegendaSemibold = 0;
   fdEsquecer();
   memset(familiaTentada, 0, sizeof familiaTentada);
   memset(avisoFallback, 0, sizeof avisoFallback);
   memset(caminhoReserva, 0, sizeof caminhoReserva);
-  for (int m = 0; m < 3; m++) { free(bytesMono[m]); bytesMono[m] = NULL; tamMono[m] = 0; monoTentada[m] = 0; }
   TTF_Quit();
 }
 
 // UMA LINHA, MAIS DE UMA FONTE. A linha com arabe vai inteira para a fonte de
-// reserva (fonteDe), preferindo a NotoSansArabic-Regular-Subset.ttf
+// reserva (fonteDe), preferindo a NuvioArabicSansFallback-Regular-Subset.ttf
 // embarcada, que NAO TEM LATIM: so espaco, digitos e ", . : !". Um "·" da linha
 // de meta, os parenteses, aspas «», o hifen, o "…" do corte e qualquer nome em
 // latim ("Breaking Bad") no meio da sinopse saiam como .notdef — os quadrados
 // "do lado das frases" do relato do .tpk 4/5. Agora a linha e desenhada em
 // CORRIDAS: cada caractere que a reserva nao tem e a fonte da interface (ou a
-// Inter) tem vai para ela, e as corridas sao coladas lado a lado na mesma linha
+// SF Pro Display) tem vai para ela, e as corridas sao coladas lado a lado na mesma linha
 // de base. So acontece quando a fonte da linha e uma reserva; a linha comum (a
-// fonte principal ou a Inter) nao passa aqui e sai identica a antes.
+// fonte principal ou a SF Pro Display) nao passa aqui e sai identica a antes.
 #define TXT_CORR_MAX 32
 typedef struct { int ini, fim; TTF_Font *f; } Corrida;
 
-// As fontes que completam a reserva `f`: a principal da familia e a Inter.
+// As fontes que completam a reserva `f`: a principal da familia e a SF Pro Display.
 // NULL nas duas quando `f` ja e uma delas.
 static void altDe(TxtFamilia familia, TxtEstilo estilo, TTF_Font *f,
                   TTF_Font **a, TTF_Font **b) {
@@ -1507,7 +1432,11 @@ static void altDe(TxtFamilia familia, TxtEstilo estilo, TTF_Font *f,
   if (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N) familia = TXT_FAMILIA_INTER;
   if (!f || estilo < 0 || estilo >= TXT_NFONTES) return;
   if (f == fontes[familia][estilo] || f == fontes[TXT_FAMILIA_INTER][estilo]) return;
-  if (estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300 && f == fontesLegendaLG[estilo - TXT_LEG_50]) return;
+  if (estilo >= TXT_LEG_50 && estilo <= TXT_LEG_300 &&
+      f == fontesLegendaSemibold[estilo - TXT_LEG_50]) {
+    *a = fontes[TXT_FAMILIA_INTER][estilo];
+    return;
+  }
   *a = fontes[familia][estilo];
   *b = fontes[TXT_FAMILIA_INTER][estilo];
   if (*b == *a) *b = NULL;
@@ -1561,11 +1490,13 @@ static TTF_Font *arabeBoldFace(TTF_Font *regular) {
       arabeBoldCache[camada][i].corpo = arabeCorpo;   // tentou: f NULL = arquivo ausente
       arabeBoldCache[camada][i].regular = regular;
       arabeBoldCache[camada][i].f = TTF_OpenFont(path, arabeCorpo);
+      fonteHintingNatural(arabeBoldCache[camada][i].f);
       int corpo = arabeBoldCache[camada][i].f ?
           corpoNegrito(regular, arabeBoldCache[camada][i].f, arabeCorpo, 0xFEE1) : arabeCorpo;
       if (arabeBoldCache[camada][i].f && corpo != arabeCorpo && corpo >= 4) {
         TTF_CloseFont(arabeBoldCache[camada][i].f);
         arabeBoldCache[camada][i].f = TTF_OpenFont(path, corpo);
+        fonteHintingNatural(arabeBoldCache[camada][i].f);
       }
       if (arabeBoldCache[camada][i].f)
         printf("[leg] negrito arabe: face Bold real, %d px\n", corpo);
@@ -1584,8 +1515,7 @@ static void arabeBoldFechar(void) {
     }
 }
 
-// Estilo TTF somado a uma fonte de corrida (o negrito/italico da legenda), e
-// devolvido depois.
+// Optional TTF fallback styling for script runs; SF Pro weights use real faces.
 static int estiloSoma(TTF_Font *g, TTF_Font *f, int extra) {
   int ant = TTF_GetFontStyle(g);
   if (g != f && extra && (ant | extra) != ant) TTF_SetFontStyle(g, ant | extra);
@@ -1606,7 +1536,7 @@ static int medirCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b, const char *s,
     if (len <= 0 || len >= (int)sizeof pedaco) continue;
     memcpy(pedaco, s + c[i].ini, (size_t)len); pedaco[len] = 0;
     { TTF_Font *g = c[i].f; int ex = extra;
-      if (bidi_tem_arabe(pedaco)) {
+      if ((ex & TTF_STYLE_BOLD) && bidi_tem_arabe(pedaco)) {
         TTF_Font *bf = arabeBoldFace(g);
         if (bf) { g = bf; ex &= ~TTF_STYLE_BOLD; }
       }
@@ -1632,7 +1562,7 @@ static SDL_Surface *renderCorridas(TTF_Font *f, TTF_Font *a, TTF_Font *b,
     sf[i] = NULL; gf[i] = g;
     if (len <= 0 || len >= (int)sizeof pedaco) continue;
     memcpy(pedaco, s + c[i].ini, (size_t)len); pedaco[len] = 0;
-    if (bidi_tem_arabe(pedaco)) {
+    if ((ex & TTF_STYLE_BOLD) && bidi_tem_arabe(pedaco)) {
       TTF_Font *bf = arabeBoldFace(g);
       if (bf) { g = bf; ex &= ~TTF_STYLE_BOLD; }
     }
@@ -1672,6 +1602,7 @@ int txt_visual_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s,
   TTF_Font *fl, *a1, *a2;
   const char *v;
   int n, i, falta = 0;
+  familia = TXT_FAMILIA_INTER;
   if (out && tam) out[0] = 0;
   if (nCorridas) *nCorridas = 0;
   camadaAtualizar();
@@ -1696,31 +1627,15 @@ int txt_visual_da_linha(TxtFamilia familia, TxtEstilo estilo, const char *s,
   return falta;
 }
 
-// `enfase` e a combinacao TXT_ENF_* pedida pela LEGENDA ASS, e so por ela.
-//
-// NEGRITO E ITALICO AQUI SAO SINTETICOS, e isso e uma escolha e nao um
-// descuido: o pacote embarca Regular, Medium e Bold da Inter Display e NENHUM
-// italico (ver a nota de ESTILOS la em cima — acrescentar arquivo de fonte
-// esta fora de questao com o ipk em 166 MB). O SDL_ttf inclina e engorda o
-// glifo por conta propria, que e pior do que uma face desenhada e melhor do
-// que perder a distincao: num ASS de anime o italico e o que separa o
-// pensamento da fala, e o negrito e o que separa o letreiro do dialogo.
-//
-// A ENFASE ENTRA NA CHAVE DO CACHE. Sem isso a mesma frase em italico e em
-// redondo dividiriam a mesma textura, e qual das duas a tela mostra dependeria
-// de quem rasterizou primeiro.
+// `enfase` is supplied by ASS subtitles. Bold selects the real Bold face;
+// unsupported italic emphasis is not synthesized.
 static SDL_Surface *rasterLinha(TxtEstilo estilo, const char *s, SDL_Color cor,
                                 TxtFamilia familia, int enfase);
-static SDL_Surface *rasterTracking(TxtEstilo estilo, const char *s, SDL_Color cor,
-                                   TxtFamilia familia, float trk, float *larg);
-// `trk` != NULL: a linha de txt_tracking, letra a letra com *trk entre elas,
-// numa textura so (a largura volta em *larg).
 static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
-                           int a, TxtFamilia familia, int enfase,
-                           const float *trk, float *larg) {
+                           int a, TxtFamilia familia, int enfase) {
   TxtLinha vazia = {0, 0, 0, 0, 0};
-  char limpo[1024], pre[16] = "";
-  if (larg) *larg = 0.0f;
+  char limpo[1024];
+  familia = TXT_FAMILIA_INTER;
   camadaAtualizar();
   importadasAtualizar();
   if (!familiaImportada(familia) && (familia < TXT_FAMILIA_INTER || familia >= TXT_FAMILIA_N))
@@ -1733,25 +1648,22 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   // mesma, o que tambem alivia a tabela na tela de fontes.
   // Vale para TODA familia da interface (#186): a limpeza decide por glifo, entao
   // o simbolo que a face sabe desenhar fica; so o que viraria quadrado sai. Ela
-  // era so da Inter, e com "LG Display" ou "Droid Sans" o ⚡ dos nomes de fonte
+  // era so da fonte principal, e com "LG Display" ou "Droid Sans" o ⚡ dos nomes de fonte
   // de addon aparecia como caixa.
-  // Por letra, cada letra e limpa com a fonte dela (rasterTracking).
-  if (!trk) {
-    TTF_Font *fl = fonteDe(familia, estilo, s), *a1, *a2;
-    altDe(familia, estilo, fl, &a1, &a2);
-    s = semDecorativoSemGlifo(fl, a1, a2, s, limpo, sizeof limpo);
-    if (!*s) return vazia;
-  } else snprintf(pre, sizeof pre, "T%d|", (int)(*trk * 100.0f + (*trk < 0 ? -0.5f : 0.5f)));
+  TTF_Font *fl = fonteDe(familia, estilo, s), *a1, *a2;
+  altDe(familia, estilo, fl, &a1, &a2);
+  s = semDecorativoSemGlifo(fl, a1, a2, s, limpo, sizeof limpo);
+  if (!*s) return vazia;
 
   char chave[288];
   // A VARIANTE CJK entra na chave: o mesmo hanzi tem forma de japones, de chines
   // simplificado e de tradicional (ver Escrita), e trocar o idioma da interface
   // nao pode devolver a textura da lingua anterior.
   if (camada)
-    snprintf(chave, sizeof chave, "%sE%dF%d:%d:%d:%d:%d|%02x%02x%02x|%.226s", pre, (int)(escCam * 100.0f + 0.5f), pisoCam[camada],
+    snprintf(chave, sizeof chave, "E%dF%d:%d:%d:%d:%d|%02x%02x%02x|%.226s", (int)(escCam * 100.0f + 0.5f), pisoCam[camada],
              (int)familia, (int)estilo, enfase & 3, (int)variacaoCjk(), r & 255, g & 255, b & 255, s);
   else
-    snprintf(chave, sizeof chave, "%s%d:%d:%d:%d|%02x%02x%02x|%.232s", pre, (int)familia,
+    snprintf(chave, sizeof chave, "%d:%d:%d:%d|%02x%02x%02x|%.232s", (int)familia,
              (int)estilo, enfase & 3, (int)variacaoCjk(), r & 255, g & 255, b & 255, s);
 
   // Hash da chave para evitar o strcmp em quase todas as entradas: a busca
@@ -1778,7 +1690,6 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
     if (cache[i].hash == h && strcmp(cache[i].chave, chave) == 0) {
       cache[i].uso = ++relogio;
       cache[i].quadroUso = quadroTxt;
-      if (larg) *larg = cache[i].larg;
       return cache[i].linha;
     }
   }
@@ -1813,9 +1724,7 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
 
   Uint64 t0 = SDL_GetPerformanceCounter();
   SDL_Color cor = { (Uint8)r, (Uint8)g, (Uint8)b, (Uint8)a };
-  float w = 0.0f;
-  SDL_Surface *cv = trk ? rasterTracking(estilo, s, cor, familia, *trk, &w)
-                        : rasterLinha(estilo, s, cor, familia, enfase);
+  SDL_Surface *cv = rasterLinha(estilo, s, cor, familia, enfase);
   // O slot ja perdeu a textura: sem linha nova ele sai da tabela.
   if (!cv) { cache[slot].ocupado = 0; return vazia; }
 
@@ -1838,7 +1747,6 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
   // exato do glifo (txt_desenhar_alpha), e nao em w*s arredondado.
   cache[slot].linha.pw = camada ? cv->w : 0;
   cache[slot].linha.ph = camada ? cv->h : 0;
-  cache[slot].larg = w;
   txt_rasterizadas++;
   txt_ms += (double)(SDL_GetPerformanceCounter() - t0) * 1000.0 / (double)SDL_GetPerformanceFrequency();
   cache[slot].uso = ++relogio;
@@ -1849,7 +1757,7 @@ static TxtLinha linhaCache(TxtEstilo estilo, const char *s, int r, int g, int b,
 
 static TxtLinha linhaFamilia(TxtEstilo estilo, const char *s, int r, int g,
                              int b, int a, TxtFamilia familia, int enfase) {
-  return linhaCache(estilo, s, r, g, b, a, familia, enfase, NULL, NULL);
+  return linhaCache(estilo, s, r, g, b, a, familia, enfase);
 }
 
 // A superficie de uma linha ja limpa, no formato da textura.
@@ -1865,7 +1773,7 @@ static SDL_Surface *rasterLinha(TxtEstilo estilo, const char *s, SDL_Color cor,
   // tiraria delas o peso que o app inteiro conta com.
   int estiloAnt, novo = 0;
   arabeCorpo = (int)(corpoAtual(estilo) * ESC_T + 0.5f);
-  if (bidi_tem_arabe(v) && !txtTemLatim(v)) {   // #335, #205: Naskh Bold em todo peso
+  if ((enfase & TXT_ENF_NEGRITO) && bidi_tem_arabe(v) && !txtTemLatim(v)) {
     TTF_Font *bf = arabeBoldFace(fonte);
     if (bf) { fonte = bf; enfase &= ~TXT_ENF_NEGRITO; }
     // Keep synthetic bold when the bundled Bold face is unavailable.
@@ -1881,61 +1789,6 @@ static SDL_Surface *rasterLinha(TxtEstilo estilo, const char *s, SDL_Color cor,
   return cv;
 }
 
-
-// TRACKING NUMA TEXTURA SO. txt_tracking desenhava uma linha por LETRA: um
-// kicker de 12 letras eram 12 buscas no cache e 12 desenhos, todo quadro. Nos
-// Ajustes isso era 45% dos desenhos (tests/ajustes_perf.sh). Aqui as letras
-// sao rasterizadas como antes, uma a uma e limpas pela fonte de cada uma, e
-// coladas no lugar em que eram desenhadas: x da letra = soma das larguras de
-// layout + trk. A largura devolvida e a mesma conta de antes.
-static SDL_Surface *rasterTracking(TxtEstilo estilo, const char *s, SDL_Color cor,
-                                   TxtFamilia familia, float trk, float *larg) {
-  SDL_Surface *sf[128], *out;
-  int px[128], n = 0, i, w = 0, h = 0;
-  float lx = 0.0f;
-  const unsigned char *p = (const unsigned char *)s;
-  while (*p && n < 128) {
-    char c[5], limpo[32];
-    int k = 0, nb = (*p & 0xF8) == 0xF0 ? 4 : (*p & 0xF0) == 0xE0 ? 3 : (*p & 0xE0) == 0xC0 ? 2 : 1;
-    const char *cs = c;
-    TTF_Font *fl, *a1, *a2;
-    SDL_Surface *g = NULL;
-    while (k < nb && p[k]) { c[k] = (char)p[k]; k++; }
-    c[k] = 0; p += k ? k : 1;
-    if ((fl = fonteDe(familia, estilo, c))) {
-      altDe(familia, estilo, fl, &a1, &a2);
-      cs = semDecorativoSemGlifo(fl, a1, a2, c, limpo, sizeof limpo);
-      if (*cs) g = rasterLinha(estilo, cs, cor, familia, 0);
-    }
-    if (g) {
-      sf[n] = g; px[n] = (int)(lx * ESC_T + 0.5f);
-      if (px[n] + g->w > w) w = px[n] + g->w;
-      if (g->h > h) h = g->h;
-      n++;
-      lx += (float)(int)(g->w / ESC_T + 0.5f);
-    }
-    lx += trk;
-  }
-  *larg = lx > 0.0f ? lx - trk : 0.0f;
-  out = w > 0 && h > 0 ? nv_superficie(0, w, h, 32, SDL_PIXELFORMAT_ABGR8888) : NULL;
-  if (out) SDL_FillRect(out, NULL, (Uint32)cor.r | (Uint32)cor.g << 8 | (Uint32)cor.b << 16);
-  for (i = 0; i < n; i++) {
-    int x, y;
-    // "Over" no alfa: as letras eram quads com mistura, e a caixa de uma pode
-    // invadir a vizinha com o espacamento pequeno.
-    for (y = 0; out && y < sf[i]->h; y++) {
-      Uint32 *d = (Uint32 *)((Uint8 *)out->pixels + y * out->pitch) + px[i];
-      const Uint32 *o = (const Uint32 *)((const Uint8 *)sf[i]->pixels + y * sf[i]->pitch);
-      for (x = 0; x < sf[i]->w; x++) {
-        Uint32 sa = o[x] >> 24, da = d[x] >> 24;
-        if (!sa) continue;
-        d[x] = (o[x] & 0xFFFFFFu) | (sa + da * (255 - sa) / 255) << 24;
-      }
-    }
-    SDL_FreeSurface(sf[i]);
-  }
-  return out;
-}
 
 // LARGURA SEM RASTERIZAR. A quebra de linha (txt_bloco) e o corte com
 // reticencias (txt_linha_corta) mediam cada tentativa com txt_linha, e txt_linha
@@ -1998,6 +1851,7 @@ static int larguraLinha(TxtEstilo estilo, const char *s, TxtFamilia familia,
 static int larguraLinhaMedir(TxtEstilo estilo, const char *s, TxtFamilia familia,
                              int enfase) {
   char limpo[1024], vis[1600];
+  familia = TXT_FAMILIA_INTER;
   TTF_Font *fl = fonteDe(familia, estilo, s), *a1, *a2;
   if (!fl) return 0;
   {
@@ -2011,7 +1865,7 @@ static int larguraLinhaMedir(TxtEstilo estilo, const char *s, TxtFamilia familia
   const char *v = visualDe(fonte, s, vis, sizeof vis);
   int estiloAnt, novo = 0;
   arabeCorpo = (int)(corpoAtual(estilo) * ESC_T + 0.5f);
-  if (bidi_tem_arabe(v) && !txtTemLatim(v)) {   // #335, #205: Naskh Bold em todo peso
+  if ((enfase & TXT_ENF_NEGRITO) && bidi_tem_arabe(v) && !txtTemLatim(v)) {
     TTF_Font *bf = arabeBoldFace(fonte);
     if (bf) { fonte = bf; enfase &= ~TXT_ENF_NEGRITO; }
     // Keep synthetic bold when the bundled Bold face is unavailable.
@@ -2076,6 +1930,23 @@ void txt_desenhar_alpha(TxtLinha l, float x, float y, float alpha) {
   txt_desenhar_tom(l, x, y, 1, 1, 1, alpha);
 }
 
+void txt_desenhar_alpha_escala(TxtLinha l, float x, float y, float alpha, float escala) {
+  GfxRect r;
+  if (!l.tex || alpha <= 0.0f || escala <= 0.0f) return;
+  if (fabsf(escala - 1.0f) < 0.001f) {
+    txt_desenhar_alpha(l, x, y, alpha);
+    return;
+  }
+  camadaAtualizar();
+  r = (GfxRect){ encaixa(x), encaixa(y), (float)l.w, (float)l.h };
+  if (camada && l.pw > 0) { r.w = (float)l.pw / ESC_T; r.h = (float)l.ph / ESC_T; }
+  r.x -= r.w * (escala - 1.0f) * 0.5f;
+  r.y -= r.h * (escala - 1.0f) * 0.5f;
+  r.w *= escala;
+  r.h *= escala;
+  gfx_rect(r, l.tex, GFX_TEXTO, 0, 0, 0, 0.0f, 1, 1, 1, alpha);
+}
+
 // Compose the approved snapped overdraw in one submission of the cached line.
 void txt_desenhar_peso(TxtLinha l, float x, float y, float alpha, float peso) {
   if (!l.tex || alpha <= 0.0f) return;
@@ -2100,22 +1971,51 @@ void txt_desenhar_peso(TxtLinha l, float x, float y, float alpha, float peso) {
 // o contorno e composto OPACO num alvo proprio (um GfxMini 1:1 em pixel de
 // tela) e so entao desenhado UMA vez com `alpha`: a cobertura final e a de
 // um unico desenho. Sem FBO (alvo indisponivel) volta ao empilhado de antes.
-void txt_desenhar_borda(TxtLinha b, float x, float y, int borda, float alpha) {
+void txt_desenhar_borda_escala(TxtLinha b, float x, float y, int borda, float alpha, float escala) {
   static const int dir[8][2] = { {-1,-1}, {0,-1}, {1,-1}, {-1,0}, {1,0}, {-1,1}, {0,1}, {1,1} };
   int i;
-  if (borda == 2) { txt_desenhar_alpha(b, x + 4.f, y + 4.f, .82f * alpha); return; }
+  if (escala <= 0.0f) escala = 1.0f;
+  if (borda == 2) {
+    static const float perto[8][2] = {
+      {-1.2f,-1.2f}, {0,-1.5f}, {1.2f,-1.2f}, {-1.5f,0},
+      {1.5f,0}, {-1.2f,1.2f}, {0,1.5f}, {1.2f,1.2f}
+    };
+    static const float longe[4][2] = { {-2.4f,0}, {2.4f,0}, {0,-2.4f}, {0,2.4f} };
+    if (!b.tex || alpha <= 0.0f) return;
+    txt_desenhar_alpha(b, x, y, 0.20f * alpha);
+    for (i = 0; i < 8; i++)
+      txt_desenhar_alpha(b, x + perto[i][0] * escala, y + perto[i][1] * escala, 0.066f * alpha);
+    for (i = 0; i < 4; i++)
+      txt_desenhar_alpha(b, x + longe[i][0] * escala, y + longe[i][1] * escala, 0.033f * alpha);
+    return;
+  }
   if (!b.tex || alpha <= 0.0f) return;
-  const float m = 4.f;  // margem para a estampa de +-2 e o canto AA
+  const float m = 4.f * escala;  // margem para a estampa e o canto AA
   float esc = gfx_px_por_unidade();
   int mw = (int)((b.w + 2.f * m) * esc + 0.5f), mh = (int)((b.h + 2.f * m) * esc + 0.5f);
   if (esc <= 0.0f || mw < 4 || mh < 4 || !gfx_mini_alvo(&bordaMini, mw, mh)) {
-    for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f, y + dir[i][1] * 2.f, alpha);
+    for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f * escala, y + dir[i][1] * 2.f * escala, alpha);
     return;
   }
   gfx_mini_comecar(&bordaMini, x - m, y - m, esc);
-  for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f, y + dir[i][1] * 2.f, 1.0f);
+  for (i = 0; i < 8; i++) txt_desenhar_alpha(b, x + dir[i][0] * 2.f * escala, y + dir[i][1] * 2.f * escala, 1.0f);
   gfx_mini_terminar();
   gfx_mini_desenhar(&bordaMini, (GfxRect){ x - m, y - m, (float)mw / esc, (float)mh / esc }, 0.0f, alpha);
+}
+void txt_desenhar_sombra_escala(TxtLinha b, float x, float y, float alpha, float escala) {
+  static const float sombra[9][3] = {
+    {2.0f,2.0f,0.30f}, {1.0f,2.0f,0.05f}, {3.0f,2.0f,0.05f},
+    {2.0f,1.0f,0.05f}, {2.0f,3.0f,0.05f}, {1.0f,1.0f,0.05f},
+    {3.0f,1.0f,0.05f}, {1.0f,3.0f,0.05f}, {3.0f,3.0f,0.05f}
+  };
+  if (!b.tex || alpha <= 0.0f) return;
+  if (escala <= 0.0f) escala = 1.0f;
+  for (int i = 0; i < 9; i++)
+    txt_desenhar_alpha(b, x + sombra[i][0] * escala,
+                       y + sombra[i][1] * escala, sombra[i][2] * alpha);
+}
+void txt_desenhar_borda(TxtLinha b, float x, float y, int borda, float alpha) {
+  txt_desenhar_borda_escala(b, x, y, borda, alpha, 1.0f);
 }
 
 void txt_desenhar_tom(TxtLinha l, float x, float y, float cr, float cg, float cb, float alpha) {
@@ -2133,55 +2033,30 @@ void txt_desenhar_tom(TxtLinha l, float x, float y, float cr, float cg, float cb
 
 float txt_tracking(TxtEstilo estilo, const char *s, int r, int g, int b,
                    float x, float y, float alpha, float tracking) {
-  float larg;
   TxtLinha l;
   if (!s || !*s) return 0.0f;
-  // RTL captions must stay a joined, reordered line; tracking individual
-  // codepoints breaks Arabic shaping and reverses the reading order.
+  /* Keep the established API for callers, but render the complete string as
+   * one run. Per-character textures lose natural kerning and shaping, unlike
+   * the subtitle renderer's normal text layout. */
+  (void)tracking;
   if (temRtl(s)) {
     l = txt_linha(estilo, s, r, g, b, 255);
-    larg = (float)txt_largura(estilo, s);
-  } else l = linhaCache(estilo, s, r, g, b, 255, fonteInterface, 0, &tracking, &larg);
+  } else {
+    l = linhaCache(estilo, s, r, g, b, 255, fonteInterface, 0);
+  }
   if (x >= 0.0f) txt_desenhar_alpha(l, x, y, alpha);
-  return larg;
-}
-
-// O passo UTF-8 de um caractere (o mesmo calculo do rasterTracking).
-static int glifoUtf8(const unsigned char *p, char *c) {
-  int nb = (*p & 0xF8) == 0xF0 ? 4 : (*p & 0xF0) == 0xE0 ? 3 : (*p & 0xE0) == 0xC0 ? 2 : 1, k = 0;
-  while (k < nb && p[k]) { c[k] = (char)p[k]; k++; }
-  c[k] = 0;
-  return k ? k : 1;
+  return (float)l.w;
 }
 
 void txt_glifos(TxtEstilo estilo, const char *s, int r, int g, int b,
                 float x, float y, float alpha) {
-  const unsigned char *p = (const unsigned char *)(s ? s : "");
   if ((int)estilo < 0 || estilo >= TXT_NFONTES) return;
-  while (*p) {
-    char c[5];
-    p += glifoUtf8(p, c);
-    if (c[0] != ' ') {
-      // Toda superficie de glifo da mesma fonte tem a mesma altura (a caixa do
-      // ascento+descenso — medido no Mac: ':' sai 49px como '0'), entao os
-      // glifos assentam no mesmo y e as baselines ficam na linha.
-      TxtLinha l = txt_linha(estilo, c, 255, 255, 255, 255);
-      if (l.w > 0) txt_desenhar_tom(l, x, y, r / 255.0f, g / 255.0f, b / 255.0f, alpha);
-    }
-    x += (float)txt_largura(estilo, c);
-  }
+  TxtLinha l = txt_linha(estilo, s ? s : "", 255, 255, 255, 255);
+  if (l.w > 0) txt_desenhar_tom(l, x, y, r / 255.0f, g / 255.0f, b / 255.0f, alpha);
 }
 
 float txt_glifos_largura(TxtEstilo estilo, const char *s) {
-  const unsigned char *p = (const unsigned char *)(s ? s : "");
-  float w = 0.0f;
-  if ((int)estilo < 0 || estilo >= TXT_NFONTES) return 0.0f;
-  while (*p) {
-    char c[5];
-    p += glifoUtf8(p, c);
-    w += (float)txt_largura(estilo, c);
-  }
-  return w;
+  return (float)txt_largura(estilo, s ? s : "");
 }
 
 // Declarada em text.h desde o inicio e NUNCA implementada. Ninguem chamava,

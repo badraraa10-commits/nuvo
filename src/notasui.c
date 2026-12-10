@@ -58,7 +58,11 @@ typedef struct { const char *nome; float asp; } Png;
 // 1 = a linha usa o logotipo do Trakt (o check vermelho) em vez do wordmark e o logo do
 // Metacritic em vez do quadro colorido (o painel de pausa).
 static int modoIcone;
+static float escalaLinha = 1.0f;
 void notasui_modo_icone(int ligado) { modoIcone = ligado; }
+void notasui_escala_linha(float escala) {
+  escalaLinha = escala > 0.0f ? escala : 1.0f;
+}
 
 static Png pngDe(int f, int cru, int nalinha) {
   Png p = { NULL, 1.0f };
@@ -142,19 +146,20 @@ static void textoLinha(int f, int cru, char *dst, size_t cap) {
 static float larguraItem(int f, int cru) {
   char v[24];
   int n100 = nf_norm100(f, cru);
+  float escala = escalaLinha;
   (void)n100;
-  if (f == EX_IMDB) return badge_imdb_largura(cru);
+  if (f == EX_IMDB) return badge_imdb_largura(cru) * escala;
   textoLinha(f, cru, v, sizeof v);
   if (f == EX_METACRITIC && !modoIcone) {
-    float w = (float)txt_largura(TXT_CAPTION2, v) + 14.0f;
-    return w > ALT_QUADRO ? w : ALT_QUADRO;
+    float w = ((float)txt_largura(escala > 1.0f ? TXT_ILHA_CORPO : TXT_CAPTION2, v) + 14.0f) * escala;
+    return w > ALT_QUADRO * escala ? w : ALT_QUADRO * escala;
   }
-  if (f == EX_METAUSER) return DIAM_USER;
-  { float lv = (float)txt_largura(TXT_DET_META2, v), lm;
+  if (f == EX_METAUSER) return DIAM_USER * escala;
+  { float lv = (float)txt_largura(escala > 1.0f ? TXT_G26R : TXT_DET_META2, v), lm;
     if (marcaNativa(f)) lm = larguraNativa(f);
     else { Png p = pngDe(f, cru, 1);
            lm = larguraPng(p.nome, p.asp, alturaLinha(f)); }
-    return lm + GAP_MARCA + lv; }
+    return (lm + GAP_MARCA) * escala + lv; }
 }
 
 void notasui_planejar(NotasPlano *p, const int cru[EX_NFONTES], float disp,
@@ -190,16 +195,30 @@ void notasui_planejar(NotasPlano *p, const int cru[EX_NFONTES], float disp,
 
 static void desenhaItem(int f, int cru, float x, float yc, float a) {
   char v[24];
+  float escala = escalaLinha;
   textoLinha(f, cru, v, sizeof v);
-  if (f == EX_IMDB) { badge_imdb(x, yc - BADGE_H * 0.5f, cru, 0, a); return; }
+  if (f == EX_IMDB) {
+    TxtLinha marca = txt_linha(TXT_MINI, "IMDb", 10, 10, 10, 255);
+    TxtLinha nota = txt_linha(escala > 1.0f ? TXT_ILHA_CORPO : TXT_CAPTION2, v, 235, 235, 235, 255);
+    float h = BADGE_H * escala;
+    float wm = fmaxf((float)marca.w + 16.0f, BADGE_IMDB_W) * escala;
+    float gap = BADGE_IMDB_GAP * escala;
+    GfxRect r = { x, yc - h * 0.5f, wm, h };
+    if (cru <= 0) return;
+    gfx_cor(r, BADGE_IMDB_R / BADGE_H, 0.961f, 0.773f, 0.094f, a);
+    txt_desenhar_alpha(marca, r.x + (r.w - (float)marca.w) * 0.5f,
+                       r.y + (r.h - (float)marca.h) * 0.5f, a);
+    txt_desenhar_alpha(nota, x + wm + gap, yc - (float)nota.h * 0.5f, a);
+    return;
+  }
   if (f == EX_METACRITIC && !modoIcone) {
     float r, g, b, w = larguraItem(f, cru);
     int c;
     TxtLinha l;
     nf_cor_metacritic(nf_norm100(f, cru), &r, &g, &b);
     c = tintaSobre(r, g, b);
-    l = txt_linha(TXT_CAPTION2, v, c, c, c, 255);
-    gfx_cor((GfxRect){ x, yc - ALT_QUADRO * 0.5f, w, ALT_QUADRO }, 0.18f, r, g, b, a);
+    l = txt_linha(escala > 1.0f ? TXT_ILHA_CORPO : TXT_CAPTION2, v, c, c, c, 255);
+    gfx_cor((GfxRect){ x, yc - ALT_QUADRO * escala * 0.5f, w, ALT_QUADRO * escala }, 0.18f, r, g, b, a);
     txt_desenhar_alpha(l, x + (w - (float)l.w) * 0.5f, yc - (float)l.h * 0.5f, a);
     return;
   }
@@ -209,24 +228,26 @@ static void desenhaItem(int f, int cru, float x, float yc, float a) {
     TxtLinha l;
     nf_cor_metacritic(nf_norm100(f, cru), &r, &g, &b);
     c = tintaSobre(r, g, b);
-    l = txt_linha(TXT_MINI, v, c, c, c, 255);
-    gfx_cor((GfxRect){ x, yc - DIAM_USER * 0.5f, DIAM_USER, DIAM_USER }, 0.5f, r, g, b, a);
-    txt_desenhar_alpha(l, x + (DIAM_USER - (float)l.w) * 0.5f, yc - (float)l.h * 0.5f, a);
+    l = txt_linha(escala > 1.0f ? TXT_G16B : TXT_MINI, v, c, c, c, 255);
+    gfx_cor((GfxRect){ x, yc - DIAM_USER * escala * 0.5f,
+                       DIAM_USER * escala, DIAM_USER * escala }, 0.5f, r, g, b, a);
+    txt_desenhar_alpha(l, x + (DIAM_USER * escala - (float)l.w) * 0.5f,
+                       yc - (float)l.h * 0.5f, a);
     return;
   }
-  { float lm, h = alturaLinha(f);
-    TxtLinha lv = txt_linha(TXT_DET_META2, v, 220, 220, 225, 255);
+  { float lm, h = alturaLinha(f) * escala;
+    TxtLinha lv = txt_linha(escala > 1.0f ? TXT_G26R : TXT_DET_META2, v, 220, 220, 225, 255);
     if (marcaNativa(f)) {
       const char *t; float r, g, b;
       corNativa(f, &r, &g, &b, &t);
-      lm = larguraNativa(f);
-      pilula(x, yc, lm, 26.0f, t, r, g, b, a);
+      lm = larguraNativa(f) * escala;
+      pilula(x, yc, lm, 26.0f * escala, t, r, g, b, a);
     } else {
       Png p = pngDe(f, cru, 1);
-      lm = larguraPng(p.nome, p.asp, h);
+      lm = larguraPng(p.nome, p.asp, alturaLinha(f)) * escala;
       desenhaPng(p.nome, (GfxRect){ x, yc - h * 0.5f, lm, h }, a);
     }
-    txt_desenhar_alpha(lv, x + lm + GAP_MARCA, yc - (float)lv.h * 0.5f, a);
+    txt_desenhar_alpha(lv, x + lm + GAP_MARCA * escala, yc - (float)lv.h * 0.5f, a);
   }
 }
 
@@ -439,7 +460,7 @@ static float desenhaCartao(const Medidas *m, float x, float y, float h, float f,
     snprintf(n, sizeof n, "%d", r.media);
     big = texto(TXT_V2_NUM150, n, 245);
     txt_desenhar_alpha(big, px - 6.0f, py - 30.0f, a);
-    // A base dos algarismos fica a ~78% da caixa da linha (Inter Display).
+    // A base dos algarismos fica a ~78% da caixa da linha (SF Pro Display).
     base = py - 30.0f + (float)big.h * 0.80f;
     if (r.n > 1) snprintf(buf, sizeof buf, i18n("Média de %d fontes"), r.n);
     else         snprintf(buf, sizeof buf, "%s", i18n("Só uma fonte tem nota"));

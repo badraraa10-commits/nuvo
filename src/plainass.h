@@ -3,16 +3,16 @@
 #include "legenda.h"
 
 /* Generated plain subtitles are distinct from authored ASS: the user's
- * controls still own the style. Logical Unicode stays unchanged for libass. */
+ * controls own the style, while subtitle fonts use SF Pro Display Semibold.
+ * Logical Unicode stays unchanged for libass. */
 typedef struct {
   char font[96];
   int size, rgb, background, border, bold, marginV;
   int outlineRgb;   // 0xRRGGBB; zero preserves the existing black edge
-  int overrides;    // Authored ASS: only explicitly changed fields.
+  int overrides;    // Authored ASS: explicitly changed non-font fields.
 } PlainAssStyle;
 
 #define PLAIN_ASS_COLOR   1
-#define PLAIN_ASS_FONT    2
 #define PLAIN_ASS_OUTLINE 4
 #define PLAIN_ASS_BORDER  8
 #define PLAIN_ASS_BG      16
