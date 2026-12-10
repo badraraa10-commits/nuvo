@@ -88,7 +88,7 @@ static uint64_t oracle(const unsigned char *b,size_t n,const char *doc) {
   ASS_Renderer *renderer=ass_renderer_init(lib);assert(renderer);
   ass_set_fonts(renderer,NULL,"Arial",ASS_FONTPROVIDER_AUTODETECT,NULL,1);
   ass_set_frame_size(renderer,640,360);
-  ass_set_storage_size(renderer,1920,1080); ass_set_hinting(renderer,ASS_HINTING_LIGHT);
+  ass_set_storage_size(renderer,1920,1080); ass_set_hinting(renderer,ASS_HINTING_NONE);
   ASS_Track *track=ass_read_memory(lib,(char*)doc,strlen(doc),"UTF-8");assert(track);int changed;
   uint64_t h=pixels(ass_render_frame(renderer,track,1000,&changed));
   ass_free_track(track);ass_renderer_done(renderer);ass_library_done(lib);return h;

@@ -11,6 +11,7 @@
 //      the Regular bitmap (wider glyphs, hard edges: "pixelada, esticada").
 #include "gfx.h"
 #include "text.h"
+#include "font_hinting.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
 #include <assert.h>
@@ -85,7 +86,7 @@ int main(int argc, char **argv) {
   // Subtitle emphasis must match the real SF Pro Semibold face, without synthesis.
   TTF_Font *fr = TTF_OpenFont("deploy/app/fonts/SFProDisplay-Semibold.ttf", corpo);
   assert(fr);
-  TTF_SetFontHinting(fr, TTF_HINTING_LIGHT);
+  test_font_hinting_natural(fr);
   SDL_Color branco = { 255, 255, 255, 255 };
   SDL_Surface *ref = SDL_ConvertSurfaceFormat(TTF_RenderUTF8_Blended(fr, S, branco), SDL_PIXELFORMAT_ABGR8888, 0);
   assert(ref);

@@ -14,6 +14,10 @@
 #include "bidi.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_ttf.h>
+#ifdef NV_ANDROID
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#endif
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -642,7 +646,31 @@ static Escrita variacaoCjk(void) {
 }
 
 static void fonteHintingNatural(TTF_Font *fonte) {
-  if (fonte) TTF_SetFontHinting(fonte, TTF_HINTING_LIGHT);
+  if (!fonte) return;
+#if SDL_TTF_VERSION_ATLEAST(2, 0, 18)
+  TTF_SetFontHinting(fonte, TTF_HINTING_LIGHT_SUBPIXEL);
+#else
+  TTF_SetFontHinting(fonte, TTF_HINTING_NONE);
+#endif
+}
+
+static void registrarVersoesFontes(void) {
+  const SDL_version *ttf = TTF_Linked_Version();
+#ifdef NV_ANDROID
+  FT_Library ft;
+  FT_Int major, minor, patch;
+  if (FT_Init_FreeType(&ft) != 0) {
+    SDL_Log("[text] SDL_ttf=%u.%u.%u; FreeType version unavailable",
+            ttf->major, ttf->minor, ttf->patch);
+    return;
+  }
+  FT_Library_Version(ft, &major, &minor, &patch);
+  SDL_Log("[text] SDL_ttf=%u.%u.%u FreeType=%d.%d.%d",
+          ttf->major, ttf->minor, ttf->patch, major, minor, patch);
+  FT_Done_FreeType(ft);
+#else
+  SDL_Log("[text] SDL_ttf=%u.%u.%u", ttf->major, ttf->minor, ttf->patch);
+#endif
 }
 
 // A fonte de reserva de `e` que melhor desenha `s`, na lista da escrita: a
@@ -1262,6 +1290,7 @@ int txt_iniciar(const char *dirRecursos, float escala) {
   if (escala < 0.5f) escala = 1.0f;
   escalaTxt = escala;
   if (TTF_Init() != 0) { printf("TTF_Init: %s\n", TTF_GetError()); return 0; }
+  registrarVersoesFontes();
   char base[512] = "";
   if (dirRecursos && *dirRecursos) snprintf(base, sizeof base, "%s/", dirRecursos);
   else {

@@ -3,6 +3,7 @@
 // (antes rasterizavam cada prefixo tentado). Fora da suite: requer GL.
 #include "gfx.h"
 #include "text.h"
+#include "font_hinting.h"
 #include "legfontes.h"
 #include "player.h"
 #include <SDL2/SDL_ttf.h>
@@ -85,7 +86,7 @@ int main(void) {
   int size, weight, expected, height;
   txt_estilo_medidas(TXT_LEG_120, &size, &weight);
   TTF_Font *face = TTF_OpenFont(legfontes_caminho(0), size); assert(face);
-  TTF_SetFontHinting(face, TTF_HINTING_LIGHT);
+  test_font_hinting_natural(face);
   assert(!TTF_SizeUTF8(face, sample, &expected, &height)); TTF_CloseFont(face);
   int builtin = txt_largura_familia(TXT_LEG_120, sample, TXT_FAMILIA_INTER);
   assert(expected > 0 && expected != builtin);

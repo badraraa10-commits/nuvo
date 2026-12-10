@@ -1,5 +1,6 @@
 // The real Settings preference transaction and text renderer must agree.
 #include "../src/ajustes.c"
+#include "font_hinting.h"
 #include <SDL2/SDL_ttf.h>
 #include <assert.h>
 #include <unistd.h>
@@ -25,7 +26,7 @@ static void verificar(TxtEstilo estilo, const char *s) {
   txt_estilo_medidas(estilo, &size, &peso);
   assert(peso >= 0 && peso < 5);
   TTF_Font *face = TTF_OpenFont(SF_PRO[peso], size); assert(face);
-  TTF_SetFontHinting(face, TTF_HINTING_LIGHT);
+  test_font_hinting_natural(face);
   assert(!TTF_SizeUTF8(face, s, &w, &h)); TTF_CloseFont(face);
   txt_novo_quadro();
   assert(txt_largura(estilo, s) == w);
@@ -71,7 +72,7 @@ int main(int argc, char **argv) {
     assert(size > 0 && weight == 3);
     TTF_Font *semibold = TTF_OpenFont(faces[weight], size);
     assert(semibold);
-    TTF_SetFontHinting(semibold, TTF_HINTING_LIGHT);
+    test_font_hinting_natural(semibold);
     assert(!TTF_SizeUTF8(semibold, "iiiiWWWW0123", &expected, &h));
     TTF_CloseFont(semibold);
     assert(txt_largura_familia((TxtEstilo)estilo, "iiiiWWWW0123",

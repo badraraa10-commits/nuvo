@@ -518,7 +518,7 @@ static void ass_iniciar_locked(int sistema) {
   ass_set_frame_size(assRenderer, assFrameW, assFrameH);
   ass_set_storage_size(assRenderer, assFrameW, assFrameH);
   ass_set_font_scale(assRenderer, 1.0);
-  ass_set_hinting(assRenderer, ASS_HINTING_LIGHT);   /* explicito: nao depender do padrao da versao */
+  ass_set_hinting(assRenderer, ASS_HINTING_NONE);
   layAplW = layAplVW = assFrameW; layAplH = layAplVH = assFrameH; layAplEscala = 1.0;
   clock_gettime(CLOCK_MONOTONIC, &t1);
   /* Uma vez por sessao; na C9 a pasta tem 106 MB de fontes. */
